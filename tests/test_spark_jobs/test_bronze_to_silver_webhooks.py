@@ -488,3 +488,19 @@ def test_quarantine_handles_input_without_corrupt_record_column(
     assert quarantined_df.count() == 0
     assert "_corrupt_record" not in quarantined_df.columns
     assert "_corrupt_record" not in valid_df.columns
+
+
+def test_quarantine_returns_empty_quarantine_when_all_rows_valid(
+    spark_session: SparkSession,
+):
+    rows = [_make_valid_row()]
+    rows.append(_make_valid_row())
+
+    df = _build_flattened_df(spark_session, rows)
+    valid_df, quarantined_df = quarantine_invalid_webhooks(df)
+
+    assert valid_df.count() == 2
+    assert quarantined_df.count() == 0
+    assert len(quarantined_df.columns) == 18
+    assert "rejection_reason" in quarantined_df.columns
+    assert "quarantined_at" in quarantined_df.columns
