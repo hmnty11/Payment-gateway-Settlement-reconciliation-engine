@@ -89,7 +89,26 @@ def flatten_and_cast_webhooks(df: DataFrame) -> DataFrame:
 
 def quarantine_invalid_webhooks(df: DataFrame) -> tuple[DataFrame, DataFrame]:
     """
-    find and split up invalid webhooks from valid webhooks data
+    Validate flattened webhook records and split invalid rows into quarantine.
+
+    Applies technical validation rules (`MISSING_TRANSACTION_ID`,
+    `INVALID_AMOUNT`, `ZERO_AMOUNT`, `MINUS_AMOUNT`, `MISSING_TIMESTAMP`,
+    `INVALID_CURRENCY`, `INVALID_ID`, and `MALFORMED_JSON` when
+    `_corrupt_record` is present). Valid rows have helper columns removed,
+    while quarantined rows retain `rejection_reason` and receive a
+    `quarantined_at` timestamp.
+
+    Parameters
+    ----------
+    df : DataFrame
+        Flattened Silver webhook DataFrame to validate.
+
+    Returns
+    -------
+    tuple[DataFrame, DataFrame]
+        A tuple of `(valid_df, quarantined_df)` where `valid_df` contains rows
+        passing all checks and `quarantined_df` contains rejected rows with
+        `rejection_reason` and `quarantined_at` columns.
     """
 
     # checker rule
@@ -152,7 +171,24 @@ def quarantine_invalid_webhooks(df: DataFrame) -> tuple[DataFrame, DataFrame]:
 
 
 def deduplicate_webhooks(df: DataFrame) -> DataFrame:
-    """Eliminate duplicate inside data(exact data duplicate and state evolution)"""
+    """
+    Eliminate exact duplicate deliveries and resolve transaction state evolution.
+
+    First drops exact duplicate records by `event_id`, then partitions by
+    `transaction_id` ordered by `timestamp` descending and `event_id`
+    descending to retain only the latest state per transaction.
+
+    Parameters
+    ----------
+    df : DataFrame
+        Validated Silver webhook DataFrame.
+
+    Returns
+    -------
+    DataFrame
+        Deduplicated DataFrame containing at most one latest row per
+        `transaction_id` with the original Silver schema preserved.
+    """
     # dedupplicate df(exact duplicate event_id)
     df = df.drop_duplicates(["event_id"])
 
@@ -160,6 +196,7 @@ def deduplicate_webhooks(df: DataFrame) -> DataFrame:
     window_spec = Window.partitionBy("transaction_id").orderBy(
         F.col("timestamp").desc(), F.col("event_id").desc()
     )
+    # add column rank base on row dan over the window_spec
     df = df.withColumn("rank", F.row_number().over(window_spec))
     df = df.filter(df.rank == 1).drop("rank")
 
