@@ -7,6 +7,7 @@ Contract, with support for specific event dates and DLQ anomaly injection.
 
 import json
 import random
+from collections.abc import Iterator
 from datetime import UTC, date, datetime
 from pathlib import Path
 
@@ -112,6 +113,34 @@ def generate_single_webhook(
     return webhook_json
 
 
+def stream_webhooks(
+    count: int = 10,
+    anomaly_rate: float = 0.05,
+    target_date: date | None = None,
+) -> Iterator[dict]:
+    """
+    Lazily yield synthetic payment gateway webhook events.
+
+    Parameters
+    ----------
+    count : int, default=10
+        Number of webhook event payloads to yield. Non-positive values yield none.
+    anomaly_rate : float, default=0.05
+        Proportion (0.0 to 1.0) of yielded events contaminated with anomalies.
+    target_date : date | None, default=None
+        Optional target date applied to every yielded record.
+
+    Yields
+    ------
+    dict
+        Generated webhook event dictionary adhering to the Bronze Data Contract.
+    """
+    for _ in range(max(0, count)):
+        yield generate_single_webhook(
+            target_date=target_date, is_anomaly=random.random() < anomaly_rate
+        )
+
+
 def generate_batch_webhook(
     count: int = 10,
     anomaly_rate: float = 0.05,
@@ -137,14 +166,9 @@ def generate_batch_webhook(
     list[dict]
         List of generated webhook event dictionaries.
     """
-    batch_webhook = [
-        generate_single_webhook(
-            target_date=target_date, is_anomaly=random.random() < anomaly_rate
-        )
-        for _ in range(count)
-    ]
-
-    return batch_webhook
+    return list(
+        stream_webhooks(count=count, anomaly_rate=anomaly_rate, target_date=target_date)
+    )
 
 
 def save_batch_to_json(

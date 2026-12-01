@@ -8,6 +8,7 @@ and synthetic reconciliation anomalies (amount mismatch, ghost payments, late se
 
 import csv
 import random
+from collections.abc import Iterable, Iterator
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
@@ -110,6 +111,49 @@ def single_settlement(
     return settlement_data
 
 
+def stream_settlements(
+    webhook_data: Iterable[dict] | None = None,
+    count: int = 10,
+    anomaly_rate: float = 0.05,
+    settlement_date: date | None = None,
+) -> Iterator[dict]:
+    """
+    Lazily yield synthetic bank settlement records.
+
+    Produces settlement records corresponding to an iterable of payment webhooks
+    or yields standalone synthetic settlements up to `count`.
+
+    Parameters
+    ----------
+    webhook_data : Iterable[dict] | None, default=None
+        Iterable of webhook event dictionaries to create matching settlements for.
+        If provided, `count` is ignored.
+    count : int, default=10
+        Number of synthetic settlement records to yield when `webhook_data` is None.
+    anomaly_rate : float, default=0.05
+        Proportion (0.0 to 1.0) of yielded settlement records to contaminate
+        with reconciliation anomalies.
+    settlement_date : date | None, default=None
+        Optional settlement date applied across all yielded records.
+
+    Yields
+    ------
+    dict
+        Bank settlement dictionary conforming to the Bronze Settlement Data Contract.
+    """
+    source: Iterable[dict | None] = (
+        webhook_data
+        if webhook_data is not None
+        else (None for _ in range(max(0, count)))
+    )
+    for wh in source:
+        yield single_settlement(
+            webhook_data=wh,
+            is_anomaly=random.random() < anomaly_rate,
+            settlement_date=settlement_date,
+        )
+
+
 def generate_batch_settlement(
     webhook_data: list[dict] | None = None,
     count: int = 10,
@@ -141,25 +185,14 @@ def generate_batch_settlement(
     list[dict]
         List of bank settlement dictionaries.
     """
-    batch_settlement = []
-    if webhook_data is not None:
-        for wh in webhook_data:
-            result = single_settlement(
-                webhook_data=wh,
-                is_anomaly=random.random() < anomaly_rate,
-                settlement_date=settlement_date,
-            )
-            batch_settlement.append(result)
-    else:
-        for _ in range(count):
-            result = single_settlement(
-                webhook_data=None,
-                is_anomaly=random.random() < anomaly_rate,
-                settlement_date=settlement_date,
-            )
-            batch_settlement.append(result)
-
-    return batch_settlement
+    return list(
+        stream_settlements(
+            webhook_data=webhook_data,
+            count=count,
+            anomaly_rate=anomaly_rate,
+            settlement_date=settlement_date,
+        )
+    )
 
 
 def save_batch_csv(
