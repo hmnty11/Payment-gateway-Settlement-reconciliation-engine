@@ -19,6 +19,7 @@ from pyspark.sql.types import (
 from spark_jobs.bronze_to_silver_webhooks import (
     flatten_and_cast_webhooks,
     quarantine_invalid_webhooks,
+    deduplicate_webhooks,
 )
 
 
@@ -504,3 +505,17 @@ def test_quarantine_returns_empty_quarantine_when_all_rows_valid(
     assert len(quarantined_df.columns) == 18
     assert "rejection_reason" in quarantined_df.columns
     assert "quarantined_at" in quarantined_df.columns
+
+
+def test_deduplicate_webhooks_removes_exact_event_id_duplicates(
+    spark_session: SparkSession,
+):
+
+    rows = [_make_valid_row(event_id="evt_123")]
+    rows.append(_make_valid_row(event_id="evt_123"))
+
+    df = _build_flattened_df(spark_session, rows)
+    df = deduplicate_webhooks(df)
+
+    assert df.count() == 1
+    assert len(df.columns) == 16
