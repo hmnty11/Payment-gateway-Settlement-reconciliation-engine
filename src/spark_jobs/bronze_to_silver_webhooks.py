@@ -5,6 +5,7 @@ from __future__ import annotations
 import pyspark.sql.functions as F
 from pyspark.sql import DataFrame
 from pyspark.sql.types import DecimalType, StringType, TimestampType
+from pyspark.sql.window import Window
 
 from payment_recon.config import BRONZE_WEBHOOKS_PATH, ENV_MODE
 from payment_recon.spark_session import get_spark_session
@@ -148,6 +149,21 @@ def quarantine_invalid_webhooks(df: DataFrame) -> tuple[DataFrame, DataFrame]:
     # quarantined dataframe
     quarantined_df = quarantined_df.withColumn("quarantined_at", F.current_timestamp())
     return valid_df, quarantined_df
+
+
+def deduplicate_webhooks(df: DataFrame) -> DataFrame:
+    """Eliminate duplicate inside data(exact data duplicate and state evolution)"""
+    # dedupplicate df(exact duplicate event_id)
+    df = df.drop_duplicates(["event_id"])
+
+    # state evolution(pending -> success)
+    window_spec = Window.partitionBy("transaction_id").orderBy(
+        F.col("timestamp").desc(), F.col("event_id").desc()
+    )
+    df = df.withColumn("rank", F.row_number().over(window_spec))
+    df = df.filter(df.rank == 1).drop("rank")
+
+    return df
 
 
 if __name__ == "__main__":
