@@ -519,3 +519,37 @@ def test_deduplicate_webhooks_removes_exact_event_id_duplicates(
 
     assert df.count() == 1
     assert len(df.columns) == 16
+
+
+def test_deduplicate_webhooks_keeps_latest_status_by_timestamp(
+    spark_session: SparkSession,
+):
+    rows = [
+        _make_valid_row(
+            event_id="evt_005",
+            event_status="failed",
+            timestamp=datetime(2026, 12, 1, 10, 5),
+        )
+    ]
+    rows.append(
+        _make_valid_row(
+            event_id="evt_002",
+            event_status="pending",
+            timestamp=datetime(2026, 12, 1, 10, 0),
+        )
+    )
+    rows.append(
+        _make_valid_row(
+            event_id="evt_001",
+            event_status="success",
+            timestamp=datetime(2026, 12, 1, 10, 20),
+        )
+    )
+
+    df = _build_flattened_df(spark_session, rows)
+
+    df = deduplicate_webhooks(df)
+    df_row = df.collect()[0]
+    assert df.count() == 1
+    assert len(df.columns) == 16
+    assert df_row["event_status"] == "success"
