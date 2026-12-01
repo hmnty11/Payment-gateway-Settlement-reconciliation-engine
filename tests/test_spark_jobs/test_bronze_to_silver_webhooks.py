@@ -601,3 +601,4 @@ def test_deduplicate_webhooks_preserves_schema_and_handles_empty_df(
 
     assert df.count() == 0
     assert len(df.columns) == 16
+    assert "rank" not in df.columns
