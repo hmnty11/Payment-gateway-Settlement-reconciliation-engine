@@ -11,26 +11,7 @@ from pyspark.sql.window import Window
 from payment_recon.config import BRONZE_WEBHOOKS_PATH, ENV_MODE
 from payment_recon.spark_session import get_spark_session
 
-currency = ["IDR", "USD", "SGD", "EUR"]
-
-valid_columns = [
-    "event_id",
-    "timestamp",
-    "environment",
-    "log_level",
-    "ip_address",
-    "user_id",
-    "event_status",
-    "transaction_id",
-    "reference_id",
-    "gateway_name",
-    "payment_method",
-    "amount",
-    "currency",
-    "status_code",
-    "approval_code",
-    "trace_id",
-]
+SUPPORTED_CURRENCIES: tuple[str, ...] = ("IDR", "USD", "SGD", "EUR")
 
 
 def flatten_and_cast_webhooks(df: DataFrame) -> DataFrame:
@@ -123,11 +104,11 @@ def quarantine_invalid_webhooks(df: DataFrame) -> tuple[DataFrame, DataFrame]:
     check_amount = (
         F.when(F.col("amount").isNull(), F.lit("INVALID_AMOUNT"))
         .when(F.col("amount") == 0, F.lit("ZERO_AMOUNT"))
-        .when(F.col("amount") <= 0, F.lit("MINUS_AMOUNT"))
+        .when(F.col("amount") < 0, F.lit("MINUS_AMOUNT"))
     )
     check_time = F.when(F.col("timestamp").isNull(), F.lit("MISSING_TIMESTAMP"))
     check_currency = F.when(
-        (F.col("currency").isNull()) | (~F.col("currency").isin(currency)),
+        (F.col("currency").isNull()) | (~F.col("currency").isin(*SUPPORTED_CURRENCIES)),
         F.lit("INVALID_CURRENCY"),
     )
 
@@ -148,23 +129,14 @@ def quarantine_invalid_webhooks(df: DataFrame) -> tuple[DataFrame, DataFrame]:
         rule_list.append(check_corrupt)
 
     # insert reason for rejection column into df
-    df = df.withColumn(
-        "rejection_reason",
-        F.concat_ws("; ", *rule_list).cast(StringType()).alias("rejection_reason"),
-    )
+    df = df.withColumn("rejection_reason", F.concat_ws("; ", *rule_list))
 
     # spliting up valid_df and quarantined_df
     valid_df = df.filter(df.rejection_reason == "")
     quarantined_df = df.filter(df.rejection_reason != "")
 
     # cleaning up and tidying
-
-    # valid dataframe
-    drop_column = ["_corrupt_record", "rejection_reason"]
-    if "_corrupt_record" in df.columns:
-        valid_df = valid_df.drop(*drop_column)
-    else:
-        valid_df = valid_df.drop("rejection_reason")
+    valid_df = valid_df.drop("_corrupt_record", "rejection_reason")
 
     # quarantined dataframe
     quarantined_df = quarantined_df.withColumn("quarantined_at", F.current_timestamp())
