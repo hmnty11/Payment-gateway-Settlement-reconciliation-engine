@@ -2,6 +2,47 @@
 
 <!-- version list -->
 
+## v1.9.0 (2026-12-01)
+
+### Chores
+
+- Add test coverage dependencies as dev tool
+  ([`0230554`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/0230554c2ca1653b51154dd407a1c8928b61e7b8))
+
+- Fix un sorted
+  ([`6652dda`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/6652ddad285c39771aa8066240554de731d026cc))
+
+- Uv.lock sync to version 1.8.1
+  ([`99221e3`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/99221e35b3fe933e8996f77b0c625578ec9242f2))
+
+### Documentation
+
+- **silver**: Add docstring for silver function in webhooks
+  ([`5b99ee3`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/5b99ee3cc1467302e2065db5cd1b5067ff687502))
+
+- **silver**: Update data contract quarantine rules to match obsidian
+  ([`0b08701`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/0b087017e359c9e773abb518f48aab5cdb9e1992))
+
+### Features
+
+- **silver**: Deduplicate_webhooks
+  ([`cbb3a6f`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/cbb3a6f84a9bc212df8f81a3e28622518f6a9ea2))
+
+### Testing
+
+- **silver**: Testing deduplicate function removing exact dupllicates
+  ([`6da461c`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/6da461c344bece3a3243742b57a6d3f9cee1b300))
+
+- **silver**: Testing if only keeps distinct transactions
+  ([`e3942a9`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/e3942a92b9cbf101f24992c51aacb1428a904e30))
+
+- **silver**: Testing quarentined can be empty quarentined_df when no anomalies or invalids
+  ([`4fac411`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/4fac4113ddcdf97e9f6e36bdc105935a148ce66d))
+
+- **silver**: Tetsing wether it kept the latest status by timestamp
+  ([`44c2272`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/44c2272d1d43e7292f5489aca29a8f382eb8f965))
+
+
 ## v1.8.1 (2026-11-27)
 
 ### Bug Fixes
