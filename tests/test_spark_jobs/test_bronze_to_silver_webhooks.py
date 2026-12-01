@@ -553,3 +553,26 @@ def test_deduplicate_webhooks_keeps_latest_status_by_timestamp(
     assert df.count() == 1
     assert len(df.columns) == 16
     assert df_row["event_status"] == "success"
+
+
+def test_deduplicate_webhooks_preserves_distinct_transactions(
+    spark_session: SparkSession,
+):
+    rows = [
+        _make_valid_row(transaction_id="trx_001", event_id="evt_001"),
+        _make_valid_row(transaction_id="trx_002", event_id="evt_002"),
+        _make_valid_row(transaction_id="trx_003", event_id="evt_003"),
+    ]
+
+    df = _build_flattened_df(spark_session, rows)
+    df = deduplicate_webhooks(df)
+    df_collected = df.collect()
+    actual_id = {(row["event_id"], row["transaction_id"]) for row in df_collected}
+
+    assert df.count() == 3
+    assert len(df.columns) == 16
+    assert actual_id == {
+        ("evt_001", "trx_001"),
+        ("evt_002", "trx_002"),
+        ("evt_003", "trx_003"),
+    }
