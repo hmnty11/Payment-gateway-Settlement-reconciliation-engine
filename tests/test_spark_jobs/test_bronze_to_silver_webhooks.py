@@ -576,3 +576,28 @@ def test_deduplicate_webhooks_preserves_distinct_transactions(
         ("evt_002", "trx_002"),
         ("evt_003", "trx_003"),
     }
+
+
+def test_deduplicate_webhooks_handles_identical_timestamps_deterministically(
+    spark_session: SparkSession,
+):
+    rows = [_make_valid_row(event_id="evt_001"), _make_valid_row(event_id="evt_002")]
+
+    df = _build_flattened_df(spark_session, rows)
+    df = deduplicate_webhooks(df)
+    df_row = df.collect()[0]
+
+    assert df.count() == 1
+    assert len(df.columns) == 16
+    assert df_row["event_id"] == "evt_002"
+
+
+def test_deduplicate_webhooks_preserves_schema_and_handles_empty_df(
+    spark_session: SparkSession,
+):
+    rows = []
+    df = _build_flattened_df(spark_session, rows)
+    df = deduplicate_webhooks(df)
+
+    assert df.count() == 0
+    assert len(df.columns) == 16
