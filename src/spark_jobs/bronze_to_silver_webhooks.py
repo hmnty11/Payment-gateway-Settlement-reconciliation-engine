@@ -207,7 +207,27 @@ def deduplicate_webhooks(df: DataFrame) -> DataFrame:
 def upsert_webhooks_to_silver_delta(
     spark_session: SparkSession, df: DataFrame, target_path: str
 ) -> None:
-    """Write and update delta lake silver after deduplication and before going to orchestration"""
+    """
+    Upsert deduplicated webhook records into the Silver Delta Lake table.
+
+    Creates a new Delta table at `target_path` if one does not already exist.
+    Otherwise, merges `df` into the existing table on `transaction_id`,
+    updating matched records only when `source.timestamp >= target.timestamp`
+    and inserting new records when unmatched.
+
+    Parameters
+    ----------
+    spark_session : SparkSession
+        Active Spark session used to inspect and merge the Delta table.
+    df : DataFrame
+        Deduplicated Silver webhook DataFrame.
+    target_path : str
+        Destination path of the Silver Delta Lake table.
+
+    Returns
+    -------
+    None
+    """
 
     if not DeltaTable.isDeltaTable(spark_session, target_path):
         df.write.format("delta").mode("overwrite").save(target_path)
