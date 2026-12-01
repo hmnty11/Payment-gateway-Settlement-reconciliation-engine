@@ -17,9 +17,9 @@ from pyspark.sql.types import (
 )
 
 from spark_jobs.bronze_to_silver_webhooks import (
+    deduplicate_webhooks,
     flatten_and_cast_webhooks,
     quarantine_invalid_webhooks,
-    deduplicate_webhooks,
 )
 
 
