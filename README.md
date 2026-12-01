@@ -150,21 +150,24 @@ Represents daily clearing statements received from partner bank accounts:
 ## 5. Upstream Data Hygiene & Silver Processing (PySpark)
 
 ### Dead-Letter Queue (DLQ) Quarantine Policy
-Malformed or fraudulent records are diverted to `silver.quarantine_webhooks` with an explicit `rejection_reason`:
-1. **Malformed Structure:** Payload fails JSON schema validation or parsing.
-2. **Missing Business Identity:** Record lacks `transaction.transaction_id` or contains empty strings.
-3. **Invalid Monetary Value:** `transaction.amount` is `NULL` or non-positive (≤ 0).
-4. **Missing Temporal Timestamp:** Null or corrupted `timestamp`.
+Malformed or invalid records are diverted to `silver.quarantine_webhooks` with a concatenated `rejection_reason` and `quarantined_at` timestamp:
+1. **Malformed Structure (`MALFORMED_JSON`):** Payload fails JSON parsing (`_corrupt_record IS NOT NULL`).
+2. **Missing Business Identity (`MISSING_TRANSACTION_ID`):** `transaction_id` is `NULL` or blank.
+3. **Invalid Monetary Value (`INVALID_AMOUNT` / `ZERO_AMOUNT` / `MINUS_AMOUNT`):** `amount` is `NULL`, `== 0`, or `< 0`.
+4. **Missing Temporal Timestamp (`MISSING_TIMESTAMP`):** Null `timestamp`.
+5. **Invalid Currency (`INVALID_CURRENCY`):** `currency` is `NULL` or outside `SUPPORTED_CURRENCIES` (`IDR`, `USD`, `SGD`, `EUR`).
+6. **Missing Event Identity (`INVALID_ID`):** `event_id` is `NULL` or blank.
 
-### Idempotency & Deduplication Strategy
+### Idempotency, Deduplication & Delta Upsert Strategy
 1. **Exact Transport Delivery Duplicates:** Discard redundant payloads sharing identical `event_id`:
    ```python
-   df_deduped_events = df_raw.dropDuplicates(["event_id"])
+   df = df.drop_duplicates(["event_id"])
    ```
-2. **State Evolution Resolution:** Multiple status events for a single `transaction_id` (e.g. `pending` → `success`) are resolved by keeping only the latest authoritative state using distributed window ranking:
+2. **State Evolution Resolution:** Multiple status events for a single `transaction_id` (e.g. `pending` → `success`) are resolved deterministically by keeping only the latest authoritative state using distributed window ranking:
    ```sql
-   ROW_NUMBER() OVER (PARTITION BY transaction_id ORDER BY timestamp DESC)
+   ROW_NUMBER() OVER (PARTITION BY transaction_id ORDER BY timestamp DESC, event_id DESC)
    ```
+3. **Idempotent Silver Delta Merge (`upsert_webhooks_to_silver_delta`):** Initializes the Delta table on first load or performs `MERGE INTO` on `transaction_id`, updating matched records only when `source.timestamp >= target.timestamp` so stale out-of-order batches never overwrite newer states.
 
 ---
 
@@ -206,34 +209,43 @@ $$\text{Variance Percentage} = \frac{\text{Variance IDR}}{\text{Expected Net IDR
 Payment-gateway-Settlement-reconciliation-engine/
 ├── .github/
 │   └── workflows/
-│       └── ci.yml                 # Automated Ruff formatting, linting, Pytest, & Semantic Release
+│       └── ci.yml                           # Automated Ruff lint/format, Java 17 Pytest, & Semantic Release
 ├── airflow/
-│   └── dags/                      # Airflow orchestration DAGs
-├── dbt_recon/                     # dbt analytics transformation project
+│   └── dags/                                # Airflow orchestration DAGs (scaffold)
+├── dbt_recon/                               # dbt analytics transformation project (scaffold)
 │   └── models/
-│       ├── staging/               # Staging models from Delta Lake
-│       ├── intermediate/          # Currency conversion & reconciliation logic
-│       └── marts/                 # Star schema marts (fct_reconciliation, fct_discrepancy_audit)
+│       ├── staging/                         # Planned Silver Delta staging models
+│       ├── intermediatte/                   # Planned currency conversion & intermediate models
+│       └── marts/                           # Planned star schema marts (fct_reconciliation, fct_discrepancy_audit)
 ├── docs/
-│   └── Data Contract & Business Rules.md # Authoritative data contracts & SLA specifications
+│   └── Data Contract & Business Rules.md    # Authoritative data contracts & SLA specifications
+├── scripts/
+│   └── smoke_test_ingestion.py              # Live Bronze upload verification (MinIO S3A / Databricks Volumes)
 ├── src/
-│   ├── data_gen/                  # Synthetic two-speed data generators with anomalies
-│   │   ├── settlement_bank_csv_gen.py # Synthetic bank settlement CSV generator
-│   │   └── webhook_json_gen.py        # Synthetic nested webhook JSON generator
-│   ├── ingestion/                 # Object storage integration layer
-│   │   └── storage_uploader.py    # S3A / MinIO / Databricks Volumes uploader
-│   ├── payment_recon/             # Core engine package
-│   │   ├── config.py              # Environment switch (local vs databricks) & path resolver
-│   │   └── spark_session.py       # SparkSession factory (Delta Lake + MinIO S3A)
-│   └── spark_jobs/                # Pure PySpark transformations (Bronze to Silver)
-├── tests/                         # Pytest test suite (100% automated CI)
-│   ├── test_config.py             # Environment configuration & path resolver tests
-│   ├── test_spark_session.py      # SparkSession instantiation & S3A connector tests
-│   ├── test_generator/            # Synthetic data generation & anomaly injection tests
-│   └── test_ingestion/            # MinIO S3 client & bucket upload tests (Moto mocks)
-├── docker-compose.yml             # Local MinIO S3-compatible storage container
-├── pyproject.toml                 # uv project configuration, dependencies, and tools
-└── README.md                      # Comprehensive project documentation
+│   ├── data_gen/                            # Synthetic two-speed data generators with anomalies
+│   │   ├── settlement_bank_csv_gen.py       # Lazy stream & batch bank settlement CSV generator
+│   │   └── webhook_json_gen.py              # Lazy stream & batch nested webhook JSON generator
+│   ├── ingestion/                           # Object storage integration layer
+│   │   └── storage_uploader.py              # S3A / MinIO & Databricks Volumes uploader with retry backoff & rate limit
+│   ├── payment_recon/                       # Core engine package
+│   │   ├── config.py                        # Environment switch (local vs databricks) & path resolver
+│   │   └── spark_session.py                 # SparkSession factory (Delta Lake + MinIO S3A)
+│   └── spark_jobs/                          # Bronze orchestration & Silver PySpark transformations
+│       ├── bronze_to_silver_webhooks.py     # Webhook flattening, DLQ quarantine, dedup, & Delta MERGE upsert
+│       └── gen_and_ingestion_runner.py      # Daily & date-range Bronze ingestion runner with pending buffer
+├── tests/                                   # Pytest test suite (automated via GitHub Actions CI)
+│   ├── conftest.py                          # Session-scoped SparkSession fixture (Delta + S3A)
+│   ├── test_config.py                       # Environment configuration & path resolver tests
+│   ├── test_smoke_test_ingestion.py         # Smoke test orchestration assertions (spec-validated mocks)
+│   ├── test_spark_session.py                # SparkSession factory & mode validation tests
+│   ├── test_generator/                      # Lazy stream, batch, and anomaly injection tests
+│   ├── test_ingestion/                      # Uploader, retry backoff, and rate-limiter tests
+│   └── test_spark_jobs/
+│       ├── test_bronze_to_silver_webhooks.py # Flattening, DLQ, dedup, & Delta Lake MERGE tests
+│       └── test_gen_and_ingestion_runner.py # Daily/date-range runner & pending buffer tests
+├── docker-compose.yml                       # Local MinIO S3-compatible storage container
+├── pyproject.toml                           # uv project configuration, dependencies, and tools
+└── README.md                                # Project documentation
 ```
 
 ---
@@ -242,11 +254,11 @@ Payment-gateway-Settlement-reconciliation-engine/
 
 This project demonstrates production-grade software engineering practices:
 
-* **Test-Driven Development (TDD):** Business rules and edge cases are proven through comprehensive automated unit tests (`pytest`) before implementation.
-* **Comment-Driven Development (CDD):** Complex transformation logic is architected with clear pseudo-code invariants prior to implementation.
-* **Strict Static Typing:** Utilizes Python 3.13 typing annotations, `TYPE_CHECKING` guards, and official AWS SDK type stubs (`boto3-stubs[s3]`) for full static analysis and IDE autocompletion.
-* **NumPy Docstring Standard:** Every function and module is comprehensively documented following the NumPy docstring convention (`Parameters`, `Returns`, `Raises`, `Examples`).
-* **Automated CI/CD & Semantic Release:** GitHub Actions enforces strict Ruff linting, code formatting, Java 17 PySpark test execution, and automated semantic versioning (`python-semantic-release`).
+* **Test-Driven Development (TDD) & Defensive Mocking:** Business rules and edge cases are verified via `pytest`, using strict `MagicMock(spec=S3Client)` / `MagicMock(spec=WorkspaceClient)` / `MagicMock(spec=SparkSession.Builder)` guards and dependency injection (`env_source`, `clock`, `sleeper`) for deterministic, isolated tests.
+* **Comment-Driven Development (CDD) & DRY/YAGNI:** Transformation pipelines and lazy streaming generators (`stream_webhooks`, `stream_settlements`) follow single-responsibility design without speculative boilerplate.
+* **Resilient Storage I/O:** Remote storage operations wrap transient Boto3 (`429`/`5xx`, `EndpointConnectionError`, `ConnectTimeoutError`, `ReadTimeoutError`) and Databricks SDK (`TooManyRequests`, `TemporarilyUnavailable`, `DeadlineExceeded`, etc.) failures with exponential backoff + jitter (`retry_with_backoff`) and thread-safe throttling (`rate_limit`).
+* **Strict Static Typing & NumPy Docstrings:** Uses Python 3.13 type annotations, `TYPE_CHECKING` guards, `boto3-stubs[s3]`, and NumPy-style docstrings (`Parameters`, `Returns`, `Raises`, `Yields`).
+* **Automated CI/CD & Semantic Release:** GitHub Actions enforces Ruff linting/formatting, Java 17 PySpark test execution, and automated semantic versioning (`python-semantic-release`).
 
 ---
 
@@ -273,7 +285,7 @@ This project demonstrates production-grade software engineering practices:
 
 3. **Configure environment variables:**
    ```bash
-   cp ".env example" .env
+   cp .env.example .env
    ```
    *For local development, `.env` contains defaults for MinIO credentials (`ENV_MODE=local`).*
 
@@ -300,14 +312,17 @@ uv run python src/data_gen/settlement_bank_csv_gen.py
 ```
 
 ### Run Unit Tests
-Execute the automated test suite across environment configuration, synthetic generators, S3 ingestion (via Moto), and PySpark session creation:
+Execute the automated test suite across environment configuration, synthetic generators, storage ingestion (via `spec`-validated mocks), runner orchestration, and PySpark/Delta transformations:
 
 ```bash
 # Run all unit tests
 uv run pytest -v
 
-# Run fast unit tests
-uv run pytest tests/test_config.py tests/test_generator tests/test_ingestion tests/test_spark_jobs
+# Run fast non-Spark unit tests
+uv run pytest tests/test_config.py tests/test_generator tests/test_ingestion tests/test_smoke_test_ingestion.py tests/test_spark_jobs/test_gen_and_ingestion_runner.py -v
+
+# Run local PySpark & Delta Lake tests (Windows PowerShell)
+$env:SPARK_LOCAL_IP="127.0.0.1"; uv run pytest tests/test_spark_jobs/test_bronze_to_silver_webhooks.py tests/test_spark_session.py -v
 ```
 
 ### Run Smoke Tests
@@ -342,15 +357,18 @@ uv run ruff format .
   - [x] SparkSession factory with Delta Lake and MinIO S3A connector (`payment_recon.spark_session`).
   - [x] Automated CI workflow with Java 17, Ruff, and Pytest.
 - [x] **Phase 2: Synthetic Data Engine & Ingestion Tier**
-  - [x] Nested webhook JSON generator with configurable anomaly rates (`webhook_json_gen.py`).
-  - [x] Bank settlement CSV generator with FX conversion and MDR fee modeling (`settlement_bank_csv_gen.py`).
-  - [x] S3-compatible idempotent object storage uploader (`storage_uploader.py`).
-  - [x] Moto mock test suite for storage ingestion.
+  - [x] Nested webhook JSON generator with lazy `yield` streaming (`stream_webhooks`) & configurable anomaly rates (`webhook_json_gen.py`).
+  - [x] Bank settlement CSV generator with lazy `yield` streaming (`stream_settlements`), FX conversion, and MDR fee modeling (`settlement_bank_csv_gen.py`).
+  - [x] Dual-target storage uploader (`storage_uploader.py`) for MinIO S3A and Databricks Unity Catalog Volumes with exponential backoff retry (`retry_with_backoff`) & thread-safe throttling (`rate_limit`).
+  - [x] Daily & date-range Bronze ingestion runner (`gen_and_ingestion_runner.py`) with Hive-style partitioning and late-arrival pending buffer.
+  - [x] Unit test suites (`test_generator/`, `test_ingestion/`, `test_smoke_test_ingestion.py`, `test_gen_and_ingestion_runner.py`) and live connectivity smoke test (`scripts/smoke_test_ingestion.py`).
 - [ ] **Phase 3: Upstream PySpark Bronze-to-Silver Pipeline (In Progress)**
-  - [ ] Pure PySpark JSON schema flattening & type casting (`flatten_webhooks.py`).
-  - [ ] Dead-Letter Queue (DLQ) quarantine routing for invalid records.
-  - [ ] Windowed state deduplication (`deduplicate_events.py`).
-  - [ ] PySpark unit tests using local Spark fixtures.
+  - [x] Pure PySpark JSON schema flattening & type casting (`flatten_and_cast_webhooks` in `bronze_to_silver_webhooks.py`).
+  - [x] Dead-Letter Queue (DLQ) quarantine routing (`quarantine_invalid_webhooks` with `MALFORMED_JSON`, `MISSING_TRANSACTION_ID`, `INVALID_AMOUNT`, `ZERO_AMOUNT`, `MINUS_AMOUNT`, `MISSING_TIMESTAMP`, `INVALID_CURRENCY`, `INVALID_ID`).
+  - [x] Windowed state deduplication (`deduplicate_webhooks`: `event_id` dedup + `ROW_NUMBER()` by `timestamp DESC, event_id DESC`).
+  - [x] Idempotent Silver Delta Lake upsert (`upsert_webhooks_to_silver_delta` via `MERGE INTO` on `transaction_id` with `source.timestamp >= target.timestamp` guard).
+  - [x] Local PySpark & Delta Lake unit tests (`tests/test_spark_jobs/test_bronze_to_silver_webhooks.py`).
+  - [ ] End-to-end webhooks runner (`run_webhooks_bronze_to_silver` with checkpointing & watermarking) and `bronze_to_silver_settlements.py`.
 - [ ] **Phase 4: Downstream dbt Silver-to-Gold Semantic Modeling**
   - [ ] Staging models for Silver Delta tables (`stg_webhooks`, `stg_bank_settlements`).
   - [ ] Multi-currency conversion intermediate layer (`int_fx_converted`).
