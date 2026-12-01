@@ -1,4 +1,5 @@
 import csv
+from collections.abc import Iterator
 from datetime import date, datetime
 from pathlib import Path
 
@@ -7,26 +8,28 @@ from data_gen.settlement_bank_csv_gen import (
     generate_batch_settlement,
     save_batch_csv,
     single_settlement,
+    stream_settlements,
 )
-from data_gen.webhook_json_gen import generate_batch_webhook
+from data_gen.webhook_json_gen import generate_batch_webhook, stream_webhooks
+
+EXPECTED_SETTLEMENT_KEYS = {
+    "settlement_id",
+    "transaction_id",
+    "transaction_date",
+    "settlement_date",
+    "gross_amount",
+    "fee_amount",
+    "net_settled_amount",
+    "settlement_currency",
+    "applied_fx_rate",
+    "bank_name",
+}
 
 
 def test_settlement_schema_datatypes():
     settlement_data = single_settlement()
-    expected_keys = [
-        "settlement_id",
-        "transaction_id",
-        "transaction_date",
-        "settlement_date",
-        "gross_amount",
-        "fee_amount",
-        "net_settled_amount",
-        "settlement_currency",
-        "applied_fx_rate",
-        "bank_name",
-    ]
 
-    assert set(settlement_data.keys()) == set(expected_keys)
+    assert set(settlement_data.keys()) == EXPECTED_SETTLEMENT_KEYS
 
     string_col = ["settlement_id", "transaction_id", "bank_name", "settlement_currency"]
     for col in string_col:
@@ -69,26 +72,34 @@ def test_settlement_date_injection():
 def test_settlement_anomaly():
     webhook_data = generate_batch_webhook(count=1, anomaly_rate=0.0)
     target_webhook = webhook_data[0]
-    settlement = single_settlement(target_webhook, is_anomaly=True)
-
     expected_gross = round(
         target_webhook["transaction"]["amount"]
         * fx_rates[target_webhook["transaction"]["currency"]],
         2,
     )
-    is_amount_mismatch = settlement["gross_amount"] != expected_gross
-    assert settlement["net_settled_amount"] == round(
-        settlement["gross_amount"] - settlement["fee_amount"], 2
-    )
-    is_ghost_payment = (
-        settlement["transaction_id"] != target_webhook["transaction"]["transaction_id"]
-    )
 
-    settlement_date = datetime.strptime(settlement["settlement_date"], "%Y-%m-%d")
-    transaction_date = datetime.strptime(settlement["transaction_date"], "%Y-%m-%d")
-    is_late_settlement = (settlement_date - transaction_date).days > 3
+    for _ in range(10):
+        settlement = single_settlement(target_webhook, is_anomaly=True)
+        is_amount_mismatch = settlement["gross_amount"] != expected_gross
+        assert settlement["net_settled_amount"] == round(
+            settlement["gross_amount"] - settlement["fee_amount"], 2
+        )
+        is_ghost_payment = (
+            settlement["transaction_id"]
+            != target_webhook["transaction"]["transaction_id"]
+        )
 
-    assert is_amount_mismatch or is_ghost_payment or is_late_settlement
+        settlement_dt = datetime.strptime(settlement["settlement_date"], "%Y-%m-%d")
+        transaction_dt = datetime.strptime(settlement["transaction_date"], "%Y-%m-%d")
+        is_late_settlement = (settlement_dt - transaction_dt).days > 3
+
+        assert is_amount_mismatch or is_ghost_payment or is_late_settlement
+
+    explicit_date = date(2026, 11, 5)
+    anomaly_with_date = single_settlement(
+        target_webhook, is_anomaly=True, settlement_date=explicit_date
+    )
+    assert anomaly_with_date["settlement_date"] == "2026-11-05"
 
 
 def test_batch_settlement():
@@ -116,26 +127,13 @@ def test_batch_settlement():
 def test_save_batch_csv(tmp_path: Path):
     batch_data = generate_batch_settlement(count=5, anomaly_rate=0.0)
 
-    expected_keys = [
-        "settlement_id",
-        "transaction_id",
-        "transaction_date",
-        "settlement_date",
-        "gross_amount",
-        "fee_amount",
-        "net_settled_amount",
-        "settlement_currency",
-        "applied_fx_rate",
-        "bank_name",
-    ]
-
     path_target = tmp_path / "test_settlement.csv"
     save_batch_csv(batch_data=batch_data, path=path_target)
 
     assert path_target.exists()
     with open(path_target, "r", encoding="utf-8") as f:
         reader = csv.DictReader(f)
-        assert set(reader.fieldnames) == set(expected_keys)
+        assert set(reader.fieldnames or []) == EXPECTED_SETTLEMENT_KEYS
         rows = list(reader)
 
     assert len(rows) == 5
@@ -179,3 +177,25 @@ def test_generate_batch_settlement_negative_or_zero_count():
     """Verify boundary case: zero or negative count generates empty list."""
     assert generate_batch_settlement(webhook_data=None, count=0) == []
     assert generate_batch_settlement(webhook_data=None, count=-5) == []
+
+
+def test_stream_settlements_lazy_and_composable_with_webhook_stream():
+    """Verify stream_settlements consumes a webhook iterator lazily and handles bounds."""
+    webhooks = generate_batch_webhook(count=5, anomaly_rate=0.0)
+    expected_ids = [wh["transaction"]["transaction_id"] for wh in webhooks]
+
+    settlement_stream = stream_settlements(
+        webhook_data=iter(webhooks), anomaly_rate=0.0
+    )
+    assert isinstance(settlement_stream, Iterator)
+
+    rows = list(settlement_stream)
+    assert [row["transaction_id"] for row in rows] == expected_ids
+
+    chained_stream = stream_settlements(
+        webhook_data=stream_webhooks(count=3, anomaly_rate=0.0), anomaly_rate=0.0
+    )
+    assert isinstance(chained_stream, Iterator)
+    assert len(list(chained_stream)) == 3
+    assert list(stream_settlements(count=0)) == []
+    assert list(stream_settlements(count=-3)) == []

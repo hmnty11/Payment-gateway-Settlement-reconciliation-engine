@@ -3,6 +3,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+from databricks.sdk import WorkspaceClient
 from mypy_boto3_s3 import S3Client
 
 from spark_jobs.gen_and_ingestion_runner import (
@@ -108,7 +109,7 @@ def test_run_daily_ingestion_creates_hive_partitions_and_uploads(
 
 def test_run_daily_ingestion_databricks_uploads_to_volume(tmp_path: Path, monkeypatch):
     """Verify Databricks mode uploads to Unity Catalog Volume normalized paths."""
-    mock_dbx_client = MagicMock()
+    mock_dbx_client = MagicMock(spec=WorkspaceClient)
     test_date = date(2026, 11, 1)
     monkeypatch.setattr("spark_jobs.gen_and_ingestion_runner.ENV_MODE", "databricks")
     monkeypatch.setattr(
@@ -197,7 +198,7 @@ def test_date_range_multi_day_execution():
 
 def test_date_range_databricks_mode_passes_dbx_client(monkeypatch):
     """Verify provided Databricks client propagates across daily iterations."""
-    mock_dbx_client = MagicMock()
+    mock_dbx_client = MagicMock(spec=WorkspaceClient)
     monkeypatch.setattr("spark_jobs.gen_and_ingestion_runner.ENV_MODE", "databricks")
 
     with patch("spark_jobs.gen_and_ingestion_runner.run_daily_ingestion") as mock_daily:
@@ -217,7 +218,7 @@ def test_date_range_databricks_mode_passes_dbx_client(monkeypatch):
 
 def test_date_range_databricks_mode_initializes_dbx_client_only(monkeypatch):
     """Verify Databricks mode initializes WorkspaceClient and avoids S3 client creation."""
-    mock_dbx_client = MagicMock()
+    mock_dbx_client = MagicMock(spec=WorkspaceClient)
     monkeypatch.setattr("spark_jobs.gen_and_ingestion_runner.ENV_MODE", "databricks")
 
     with (

@@ -6,13 +6,15 @@ from datetime import date
 from unittest.mock import MagicMock, patch
 
 import pytest
+from databricks.sdk import WorkspaceClient
+from mypy_boto3_s3 import S3Client
 
 from scripts.smoke_test_ingestion import run_ingestion_smoke_test
 
 
 def test_smoke_test_ingestion_local_success():
     """Verify smoke test happy path in local MinIO mode with cleanup enabled."""
-    mock_s3 = MagicMock()
+    mock_s3 = MagicMock(spec=S3Client)
     mock_s3.head_object.return_value = {"ContentLength": 1024}
 
     dummy_runner_result = {
@@ -42,7 +44,7 @@ def test_smoke_test_ingestion_local_success():
 
 def test_smoke_test_ingestion_local_without_cleanup():
     """Verify smoke test preserves objects when clean_up=False."""
-    mock_s3 = MagicMock()
+    mock_s3 = MagicMock(spec=S3Client)
     mock_s3.head_object.return_value = {"ContentLength": 512}
 
     dummy_runner_result = {
@@ -70,7 +72,7 @@ def test_smoke_test_ingestion_local_without_cleanup():
 
 def test_smoke_test_ingestion_databricks_success():
     """Verify smoke test happy path in Databricks Volumes mode."""
-    mock_dbx = MagicMock()
+    mock_dbx = MagicMock(spec=WorkspaceClient)
     mock_meta = MagicMock()
     mock_meta.content_length = 2048
     mock_dbx.files.get_metadata.return_value = mock_meta
@@ -103,7 +105,7 @@ def test_smoke_test_ingestion_databricks_success():
 
 def test_smoke_test_ingestion_empty_file_raises_error():
     """Verify smoke test negative case: raises AssertionError if file size is 0."""
-    mock_s3 = MagicMock()
+    mock_s3 = MagicMock(spec=S3Client)
     mock_s3.head_object.return_value = {"ContentLength": 0}
 
     dummy_runner_result = {

@@ -1,4 +1,5 @@
 import json
+from collections.abc import Iterator
 from datetime import date, datetime
 from pathlib import Path
 
@@ -7,7 +8,20 @@ from data_gen.webhook_json_gen import (
     generate_batch_webhook,
     generate_single_webhook,
     save_batch_to_json,
+    stream_webhooks,
 )
+
+
+def _assert_is_anomalous_transaction(tx: dict) -> None:
+    """Assert that a webhook transaction dict carries an injected anomaly."""
+    assert (
+        tx.get("transaction_id") is None
+        or not str(tx.get("transaction_id")).startswith("trx_")
+        or tx.get("amount") is None
+        or not isinstance(tx.get("amount"), (int, float))
+        or tx.get("amount") <= 0
+        or tx.get("currency") not in currency
+    ), f"failed to load anomalies: {tx}"
 
 
 def test_generate_batch_volume():
@@ -110,16 +124,7 @@ def test_webhook_target_date_injection():
 def test_webhook_anomaly_data():
     for _ in range(10):
         webhook_data = generate_single_webhook(is_anomaly=True)
-        tx = webhook_data["transaction"]
-
-        assert (
-            tx.get("transaction_id") is None
-            or not str(tx.get("transaction_id")).startswith("trx_")
-            or tx.get("amount") is None
-            or not isinstance(tx.get("amount"), (int, float))
-            or tx.get("amount") <= 0
-            or tx.get("currency") not in currency
-        ), f"failed to load anomalies: {tx}"
+        _assert_is_anomalous_transaction(webhook_data["transaction"])
 
 
 def test_generate_batch_anomaly_rate():
@@ -136,16 +141,7 @@ def test_generate_batch_anomaly_rate():
 
     data_with_anomaly = generate_batch_webhook(count=10, anomaly_rate=1.0)
     for item in data_with_anomaly:
-        tx = item["transaction"]
-
-        assert (
-            tx.get("transaction_id") is None
-            or not str(tx.get("transaction_id")).startswith("trx_")
-            or tx.get("amount") is None
-            or not isinstance(tx.get("amount"), (int, float))
-            or tx.get("amount") <= 0
-            or tx.get("currency") not in currency
-        ), f"failed to load anomalies: {tx}"
+        _assert_is_anomalous_transaction(item["transaction"])
 
 
 def test_save_batch_to_json_creates_file_and_content_matches(tmp_path: Path):
@@ -198,3 +194,19 @@ def test_generate_batch_negative_count():
     """Verify boundary case: generating batch with negative count returns empty list."""
     batch = generate_batch_webhook(-5)
     assert batch == []
+
+
+def test_stream_webhooks_is_lazy_iterator_and_respects_bounds():
+    """Verify stream_webhooks yields lazily and handles zero/negative bounds."""
+    target = date(2026, 11, 10)
+    stream = stream_webhooks(count=3, anomaly_rate=0.0, target_date=target)
+
+    assert isinstance(stream, Iterator)
+    first = next(stream)
+    assert isinstance(first, dict)
+    assert datetime.fromisoformat(first["timestamp"]).date() == target
+
+    remaining = list(stream)
+    assert len(remaining) == 2
+    assert list(stream_webhooks(count=0)) == []
+    assert list(stream_webhooks(count=-5)) == []
