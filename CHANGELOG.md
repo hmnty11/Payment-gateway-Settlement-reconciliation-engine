@@ -2,6 +2,46 @@
 
 <!-- version list -->
 
+## v1.10.0 (2026-12-01)
+
+### Chores
+
+- Sync uv.lock
+  ([`7b885a3`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/7b885a3f65742311a9c6df0c698a9a713cf52ba9))
+
+### Documentation
+
+- **silver**: Add numpy docstring for upsert_webhooks_to_silver_delta
+  ([`85ba4d9`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/85ba4d9a0d65d7f7e2d2b56a15a4c99c020b9e13))
+
+### Features
+
+- **data-gen**: Add lazy stream generators for webhooks and settlements
+  ([`e1deee3`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/e1deee36f56f65c77afb16502b409b7e475e15be))
+
+- **ingestion**: Add exponential backoff retry and rate limiting to storage uploader
+  ([`1c65f2b`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/1c65f2bdac24519b042cf788af5c16eca41cc813))
+
+- **silver**: Update and insert to delta lake silver
+  ([`8e2ccaf`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/8e2ccafe087bd35cf2f1a4895b2dbd0e1b9e15d3))
+
+### Refactoring
+
+- **silver**: Clean up constants and quarantine drop logic in webhooks job
+  ([`f339408`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/f339408bb4deecdd071628c5576481e07547fc8e))
+
+- **silver**: Testing if column rank dropped
+  ([`10ccb84`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/10ccb84cb8fe440920f5519614e024491627a3ff))
+
+- **tests**: Upgrade generator, ingestion, runner, and spark session tests
+  ([`5b28f4c`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/5b28f4cbef6e9e6fae774c3045165749c17533cc))
+
+### Testing
+
+- **silver**: Add delta upsert, missing timestamp, and invalid event id tests
+  ([`bf5d5f2`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/bf5d5f26564b8dea5685b0c499fbc9913bd4faf9))
+
+
 ## v1.9.0 (2026-12-01)
 
 ### Chores
