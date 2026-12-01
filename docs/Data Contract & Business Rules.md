@@ -73,11 +73,14 @@ Tabel referensi nilai tukar harian resmi (misal: kurs tengah Bank Indonesia / EC
 
 ### A. Karantina Teknis (Dead-Letter Queue / DLQ)
 Data yang mengalami kerusakan teknis sistematis **dilarang** masuk ke tabel Silver utama dan wajib dipisahkan ke tabel `silver.quarantine_webhooks` dengan mencatat `rejection_reason`:
-1. **Invalid/Malformed Structure:** Baris yang gagal di-parse sebagai JSON valid.
-2. **Missing Business Identity:** Baris dengan `transaction.transaction_id IS NULL` atau bernilai string kosong.
-3. **Invalid Monetary Value:** Nilai `transaction.amount IS NULL` atau `transaction.amount <= 0`.
-4. **Missing Timestamp:** Nilai `timestamp IS NULL`.
-5. **Invalid Currency:** Nilai `transaction.currency IS NULL` atau tidak termasuk dalam daftar mata uang yang didukung (`USD`, `SGD`, `EUR`, `IDR`).
+1. **Invalid/Malformed Structure (`MALFORMED_JSON`):** Baris yang gagal di-parse sebagai JSON valid (`_corrupt_record IS NOT NULL`).
+2. **Missing Business Identity (`MISSING_TRANSACTION_ID`):** Baris dengan `transaction.transaction_id IS NULL` atau bernilai string kosong.
+3. **Invalid Monetary Value (`INVALID_AMOUNT` / `ZERO_AMOUNT` / `MINUS_AMOUNT`):**
+   * `INVALID_AMOUNT`: Nilai `transaction.amount IS NULL`.
+   * `ZERO_AMOUNT`: Nilai `transaction.amount == 0`.
+   * `MINUS_AMOUNT`: Nilai `transaction.amount < 0`.
+4. **Missing Timestamp (`MISSING_TIMESTAMP`):** Nilai `timestamp IS NULL`.
+5. **Invalid Currency (`INVALID_CURRENCY`):** Nilai `transaction.currency IS NULL` atau tidak termasuk dalam daftar mata uang yang didukung (`USD`, `SGD`, `EUR`, `IDR`).
 
 ### B. Deduplikasi dan Idempotensi Data
 1. **Exact Duplicate Delivery:** Jika terdapat lebih dari satu log dengan `event_id` yang identik, simpan hanya satu baris pertama (`dropDuplicates(['event_id'])`).
