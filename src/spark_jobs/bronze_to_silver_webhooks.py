@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import pyspark.sql.functions as F
-from pyspark.sql import DataFrame
+from delta.tables import DeltaTable
+from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql.types import DecimalType, StringType, TimestampType
 from pyspark.sql.window import Window
 
@@ -201,6 +202,21 @@ def deduplicate_webhooks(df: DataFrame) -> DataFrame:
     df = df.filter(df.rank == 1).drop("rank")
 
     return df
+
+
+def upsert_webhooks_to_silver_delta(
+    spark_session: SparkSession, df: DataFrame, target_path: str
+) -> None:
+    """Write and update delta lake silver after deduplication and before going to orchestration"""
+
+    if not DeltaTable.isDeltaTable(spark_session, target_path):
+        df.write.format("delta").mode("overwrite").save(target_path)
+    else:
+        DeltaTable.forPath(spark_session, target_path).alias("target").merge(
+            df.alias("source"), "target.transaction_id = source.transaction_id"
+        ).whenMatchedUpdateAll(
+            "source.timestamp >= target.timestamp"
+        ).whenNotMatchedInsertAll().execute()
 
 
 if __name__ == "__main__":
