@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from datetime import datetime
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 import pytest
+from delta.tables import DeltaTable
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql.types import (
     DecimalType,
@@ -20,7 +22,54 @@ from spark_jobs.bronze_to_silver_webhooks import (
     deduplicate_webhooks,
     flatten_and_cast_webhooks,
     quarantine_invalid_webhooks,
+    upsert_webhooks_to_silver_delta,
 )
+
+EXPECTED_SILVER_COLUMNS = [
+    "event_id",
+    "timestamp",
+    "environment",
+    "log_level",
+    "ip_address",
+    "user_id",
+    "event_status",
+    "transaction_id",
+    "reference_id",
+    "gateway_name",
+    "payment_method",
+    "amount",
+    "currency",
+    "status_code",
+    "approval_code",
+    "trace_id",
+]
+
+
+def _make_raw_row(**overrides: Any) -> dict[str, Any]:
+    """Build one raw nested bronze webhook dictionary with optional field overrides."""
+    row: dict[str, Any] = {
+        "event_id": "evt_001",
+        "timestamp": "2026-11-13T10:15:30",
+        "environment": "production",
+        "log_level": "info",
+        "actor": {"ip_address": "192.168.1.1", "user_id": "usr_100"},
+        "event": {"status": "success"},
+        "transaction": {
+            "transaction_id": "trx_12345",
+            "reference_id": "ref_98765",
+            "gateway_name": "midtrans",
+            "payment_method": "bank_transfer",
+            "amount": "150000.50",
+            "currency": "IDR",
+        },
+        "payment_gateway_response": {
+            "status_code": "200",
+            "approval_code": "app_777",
+        },
+        "trace": {"trace_id": "trc_001"},
+    }
+    row.update(overrides)
+    return row
 
 
 def _build_raw_df(
@@ -99,14 +148,14 @@ def _build_raw_df(
 def test_flatten_and_cast_webhooks_happy_path(spark_session: SparkSession):
     """Verify happy path: flattening nested JSON, trimming strings, casing, and type casting."""
     raw_rows = [
-        {
-            "event_id": "  evt_001  ",
-            "timestamp": "2026-11-13T10:15:30",
-            "environment": " production ",
-            "log_level": " info ",
-            "actor": {"ip_address": " 192.168.1.1 ", "user_id": " usr_100 "},
-            "event": {"status": " SUCCESS "},
-            "transaction": {
+        _make_raw_row(
+            event_id="  evt_001  ",
+            timestamp="2026-11-13T10:15:30",
+            environment=" production ",
+            log_level=" info ",
+            actor={"ip_address": " 192.168.1.1 ", "user_id": " usr_100 "},
+            event={"status": " SUCCESS "},
+            transaction={
                 "transaction_id": " trx_12345 ",
                 "reference_id": " ref_98765 ",
                 "gateway_name": " midtrans ",
@@ -114,19 +163,20 @@ def test_flatten_and_cast_webhooks_happy_path(spark_session: SparkSession):
                 "amount": "150000.50",
                 "currency": " idr ",
             },
-            "payment_gateway_response": {
+            payment_gateway_response={
                 "status_code": " 200 ",
                 "approval_code": " app_777 ",
             },
-            "trace": {"trace_id": " trc_001 "},
-        }
+            trace={"trace_id": " trc_001 "},
+        )
     ]
 
     df = _build_raw_df(spark_session, raw_rows)
     result_df = flatten_and_cast_webhooks(df)
 
-    assert result_df.count() == 1
-    row = result_df.collect()[0]
+    rows = result_df.collect()
+    assert len(rows) == 1
+    row = rows[0]
 
     # Verify trimmed strings and proper casings
     assert row["event_id"] == "evt_001"
@@ -155,14 +205,14 @@ def test_flatten_and_cast_webhooks_happy_path(spark_session: SparkSession):
 def test_flatten_and_cast_webhooks_schema_datatypes(spark_session: SparkSession):
     """Verify target DataFrame strictly conforms to the expected column datatypes."""
     raw_rows = [
-        {
-            "event_id": "evt_002",
-            "timestamp": "2026-11-13T12:00:00",
-            "environment": "sandbox",
-            "log_level": "warn",
-            "actor": {"ip_address": "10.0.0.1", "user_id": "usr_200"},
-            "event": {"status": "failed"},
-            "transaction": {
+        _make_raw_row(
+            event_id="evt_002",
+            timestamp="2026-11-13T12:00:00",
+            environment="sandbox",
+            log_level="warn",
+            actor={"ip_address": "10.0.0.1", "user_id": "usr_200"},
+            event={"status": "failed"},
+            transaction={
                 "transaction_id": "trx_67890",
                 "reference_id": "ref_11223",
                 "gateway_name": "xendit",
@@ -170,12 +220,12 @@ def test_flatten_and_cast_webhooks_schema_datatypes(spark_session: SparkSession)
                 "amount": "2500000.00",
                 "currency": "USD",
             },
-            "payment_gateway_response": {
+            payment_gateway_response={
                 "status_code": "500",
                 "approval_code": "app_999",
             },
-            "trace": {"trace_id": "trc_002"},
-        }
+            trace={"trace_id": "trc_002"},
+        )
     ]
 
     df = _build_raw_df(spark_session, raw_rows)
@@ -183,6 +233,7 @@ def test_flatten_and_cast_webhooks_schema_datatypes(spark_session: SparkSession)
 
     schema_dict = {field.name: field.dataType for field in result_df.schema.fields}
 
+    assert list(schema_dict.keys()) == EXPECTED_SILVER_COLUMNS
     assert schema_dict["event_id"] == StringType()
     assert schema_dict["timestamp"] == TimestampType()
     assert schema_dict["environment"] == StringType()
@@ -206,14 +257,14 @@ def test_flatten_and_cast_webhooks_null_and_boundary_handling(
 ):
     """Verify boundary cases: null fields, empty strings, and empty DataFrame."""
     raw_rows = [
-        {
-            "event_id": "evt_boundary",
-            "timestamp": None,
-            "environment": "   ",
-            "log_level": None,
-            "actor": {"ip_address": None, "user_id": None},
-            "event": {"status": None},
-            "transaction": {
+        _make_raw_row(
+            event_id="evt_boundary",
+            timestamp=None,
+            environment="   ",
+            log_level=None,
+            actor={"ip_address": None, "user_id": None},
+            event={"status": None},
+            transaction={
                 "transaction_id": None,
                 "reference_id": None,
                 "gateway_name": None,
@@ -221,12 +272,12 @@ def test_flatten_and_cast_webhooks_null_and_boundary_handling(
                 "amount": None,
                 "currency": None,
             },
-            "payment_gateway_response": {
+            payment_gateway_response={
                 "status_code": None,
                 "approval_code": None,
             },
-            "trace": {"trace_id": None},
-        }
+            trace={"trace_id": None},
+        )
     ]
 
     df = _build_raw_df(spark_session, raw_rows)
@@ -248,56 +299,16 @@ def test_flatten_and_cast_webhooks_null_and_boundary_handling(
     assert empty_result.count() == 0
 
 
-def test_flatten_and_cast_webhooks_preserves_corrupt_record_when_present(spark_session):
+def test_flatten_and_cast_webhooks_preserves_corrupt_record_when_present(
+    spark_session: SparkSession,
+):
     """verify if _corrupt_record is exist when anomaly is inside webhooks"""
-
-    normal_rows = [
-        {
-            "event_id": "evt_002",
-            "timestamp": "2026-11-13T12:00:00",
-            "environment": "sandbox",
-            "log_level": "warn",
-            "actor": {"ip_address": "10.0.0.1", "user_id": "usr_200"},
-            "event": {"status": "failed"},
-            "transaction": {
-                "transaction_id": "trx_67890",
-                "reference_id": "ref_11223",
-                "gateway_name": "xendit",
-                "payment_method": "credit_card",
-                "amount": "2500000.00",
-                "currency": "USD",
-            },
-            "payment_gateway_response": {
-                "status_code": "500",
-                "approval_code": "app_999",
-            },
-            "trace": {"trace_id": "trc_002"},
-        }
-    ]
-
+    normal_rows = [_make_raw_row(event_id="evt_002")]
     corrupt_rows = [
-        {
-            "_corrupt_record": "INVALID_ID",
-            "event_id": "",
-            "timestamp": "2026-11-13T12:00:00",
-            "environment": "sandbox",
-            "log_level": "INFO",
-            "actor": {"ip_address": "10.0.0.1", "user_id": "usr_200"},
-            "event": {"status": "failed"},
-            "transaction": {
-                "transaction_id": " ",
-                "reference_id": "ref_11223",
-                "gateway_name": "xendit",
-                "payment_method": "credit_card",
-                "amount": "2500000.00",
-                "currency": "BTC",
-            },
-            "payment_gateway_response": {
-                "status_code": "500",
-                "approval_code": "app_999",
-            },
-            "trace": {"trace_id": "trc_002"},
-        }
+        _make_raw_row(
+            _corrupt_record="INVALID_ID",
+            event_id="",
+        )
     ]
 
     corrupt_df = _build_raw_df(spark_session, corrupt_rows, True)
@@ -371,45 +382,42 @@ def _build_flattened_df(
 
 
 def test_quarantine_splits_valid_and_corrupt_records(spark_session: SparkSession):
-    rows = [_make_valid_row(_corrupt_record="MALFORMED_JSON")]
-    rows.append(_make_valid_row())
+    rows = [_make_valid_row(_corrupt_record="MALFORMED_JSON"), _make_valid_row()]
     df = _build_flattened_df(spark_session, rows, True)
 
     normal_df, quarantined_df = quarantine_invalid_webhooks(df)
-    q_row = quarantined_df.collect()[0]
+    normal_rows = normal_df.collect()
+    q_rows = quarantined_df.collect()
 
-    assert "_corrupt_record" not in normal_df.columns
+    assert normal_df.columns == EXPECTED_SILVER_COLUMNS
     assert "_corrupt_record" in quarantined_df.columns
     assert "rejection_reason" in quarantined_df.columns
     assert "quarantined_at" in quarantined_df.columns
-
-    assert len(normal_df.columns) == 16
     assert len(quarantined_df.columns) == 19
 
-    assert normal_df.count() == 1
-    assert quarantined_df.count() == 1
+    assert len(normal_rows) == 1
+    assert len(q_rows) == 1
 
-    assert q_row["quarantined_at"] is not None
-    assert isinstance(q_row["quarantined_at"], datetime)
-    assert q_row["rejection_reason"] == "MALFORMED_JSON"
-    assert normal_df.collect()[0]["event_id"] == "evt_001"
+    assert q_rows[0]["quarantined_at"] is not None
+    assert isinstance(q_rows[0]["quarantined_at"], datetime)
+    assert q_rows[0]["rejection_reason"] == "MALFORMED_JSON"
+    assert normal_rows[0]["event_id"] == "evt_001"
 
 
-@pytest.mark.parametrize("test_input", [(None), (""), (" ")])
+@pytest.mark.parametrize("test_input", [None, "", " "])
 def test_quarantine_rejects_missing_and_blank_transaction_id(
     spark_session: SparkSession, test_input
 ):
-    row = [_make_valid_row(transaction_id=test_input)]
-
-    df = _build_flattened_df(spark_session, row, True)
-
+    df = _build_flattened_df(
+        spark_session, [_make_valid_row(transaction_id=test_input)], True
+    )
     valid_df, quarantined_df = quarantine_invalid_webhooks(df)
 
-    q_row = quarantined_df.collect()[0]
-
+    q_rows = quarantined_df.collect()
     assert valid_df.count() == 0
-    assert q_row["transaction_id"] == test_input
-    assert q_row["rejection_reason"] == "MISSING_TRANSACTION_ID"
+    assert len(q_rows) == 1
+    assert q_rows[0]["transaction_id"] == test_input
+    assert q_rows[0]["rejection_reason"] == "MISSING_TRANSACTION_ID"
 
 
 @pytest.mark.parametrize(
@@ -423,26 +431,59 @@ def test_quarantine_rejects_missing_and_blank_transaction_id(
 def test_quarantine_rejects_invalid_zero_and_negative_amounts(
     spark_session: SparkSession, test_input, expected
 ):
-    row = [_make_valid_row(amount=test_input)]
-    row.append(_make_valid_row(amount=Decimal("100.00")))
-    df = _build_flattened_df(spark_session, row, True)
+    rows = [
+        _make_valid_row(amount=test_input),
+        _make_valid_row(amount=Decimal("100.00")),
+    ]
+    df = _build_flattened_df(spark_session, rows, True)
 
     valid_df, quarantined_df = quarantine_invalid_webhooks(df)
-    q_row = quarantined_df.collect()[0]
-    v_row = valid_df.collect()[0]
+    v_rows = valid_df.collect()
+    q_rows = quarantined_df.collect()
 
-    assert valid_df.count() == 1
-    assert v_row["amount"] == Decimal("100.00")
-    assert q_row["amount"] == test_input
-    assert q_row["rejection_reason"] == expected
+    assert len(v_rows) == 1
+    assert len(q_rows) == 1
+    assert v_rows[0]["amount"] == Decimal("100.00")
+    assert q_rows[0]["amount"] == test_input
+    assert q_rows[0]["rejection_reason"] == expected
 
 
-@pytest.mark.parametrize("test_input", [(None), ("BTC"), (""), ("RUS"), (" ")])
+def test_quarantine_rejects_missing_timestamp(spark_session: SparkSession):
+    """Verify rows with null timestamp are quarantined with MISSING_TIMESTAMP."""
+    df = _build_flattened_df(spark_session, [_make_valid_row(timestamp=None)], True)
+    valid_df, quarantined_df = quarantine_invalid_webhooks(df)
+
+    q_rows = quarantined_df.collect()
+    assert valid_df.count() == 0
+    assert len(q_rows) == 1
+    assert q_rows[0]["timestamp"] is None
+    assert q_rows[0]["rejection_reason"] == "MISSING_TIMESTAMP"
+
+
+@pytest.mark.parametrize("test_input", [None, "", " "])
+def test_quarantine_rejects_missing_and_blank_event_id(
+    spark_session: SparkSession, test_input
+):
+    """Verify rows with null or blank event_id are quarantined with INVALID_ID."""
+    df = _build_flattened_df(
+        spark_session, [_make_valid_row(event_id=test_input)], True
+    )
+    valid_df, quarantined_df = quarantine_invalid_webhooks(df)
+
+    q_rows = quarantined_df.collect()
+    assert valid_df.count() == 0
+    assert len(q_rows) == 1
+    assert q_rows[0]["event_id"] == test_input
+    assert q_rows[0]["rejection_reason"] == "INVALID_ID"
+
+
+@pytest.mark.parametrize("test_input", [None, "BTC", "", "RUS", " "])
 def test_quarantine_rejects_missing_or_unsupported_currency(
     spark_session: SparkSession, test_input
 ):
-    row = [_make_valid_row(currency=test_input)]
-    df = _build_flattened_df(spark_session, row, True)
+    df = _build_flattened_df(
+        spark_session, [_make_valid_row(currency=test_input)], True
+    )
     _, quarantined_df = quarantine_invalid_webhooks(df)
 
     q_row = quarantined_df.collect()[0]
@@ -464,13 +505,12 @@ def test_quarantine_combines_multiple_rejection_reasons(spark_session: SparkSess
 
     df = _build_flattened_df(spark_session, row, True)
     valid_df, quarantined_df = quarantine_invalid_webhooks(df)
-    q_row = quarantined_df.collect()[0]
+    q_rows = quarantined_df.collect()
 
     assert valid_df.count() == 0
-    assert quarantined_df.count() == 1
-    assert q_row["rejection_reason"] != ""
+    assert len(q_rows) == 1
     assert (
-        q_row["rejection_reason"]
+        q_rows[0]["rejection_reason"]
         == "MISSING_TRANSACTION_ID; INVALID_AMOUNT; MISSING_TIMESTAMP; INVALID_CURRENCY; INVALID_ID"
     )
 
@@ -478,24 +518,21 @@ def test_quarantine_combines_multiple_rejection_reasons(spark_session: SparkSess
 def test_quarantine_handles_input_without_corrupt_record_column(
     spark_session: SparkSession,
 ):
-    row = [_make_valid_row()]
-    df = _build_flattened_df(spark_session, row, False)
+    df = _build_flattened_df(spark_session, [_make_valid_row()], False)
 
     valid_df, quarantined_df = quarantine_invalid_webhooks(df)
 
-    assert len(valid_df.columns) == 16
+    assert valid_df.columns == EXPECTED_SILVER_COLUMNS
     assert len(quarantined_df.columns) == 18
     assert valid_df.count() == 1
     assert quarantined_df.count() == 0
     assert "_corrupt_record" not in quarantined_df.columns
-    assert "_corrupt_record" not in valid_df.columns
 
 
 def test_quarantine_returns_empty_quarantine_when_all_rows_valid(
     spark_session: SparkSession,
 ):
-    rows = [_make_valid_row()]
-    rows.append(_make_valid_row())
+    rows = [_make_valid_row(), _make_valid_row()]
 
     df = _build_flattened_df(spark_session, rows)
     valid_df, quarantined_df = quarantine_invalid_webhooks(df)
@@ -510,15 +547,13 @@ def test_quarantine_returns_empty_quarantine_when_all_rows_valid(
 def test_deduplicate_webhooks_removes_exact_event_id_duplicates(
     spark_session: SparkSession,
 ):
-
-    rows = [_make_valid_row(event_id="evt_123")]
-    rows.append(_make_valid_row(event_id="evt_123"))
+    rows = [_make_valid_row(event_id="evt_123"), _make_valid_row(event_id="evt_123")]
 
     df = _build_flattened_df(spark_session, rows)
-    df = deduplicate_webhooks(df)
+    result_df = deduplicate_webhooks(df)
 
-    assert df.count() == 1
-    assert len(df.columns) == 16
+    assert result_df.columns == EXPECTED_SILVER_COLUMNS
+    assert result_df.count() == 1
 
 
 def test_deduplicate_webhooks_keeps_latest_status_by_timestamp(
@@ -529,30 +564,25 @@ def test_deduplicate_webhooks_keeps_latest_status_by_timestamp(
             event_id="evt_005",
             event_status="failed",
             timestamp=datetime(2026, 12, 1, 10, 5),
-        )
-    ]
-    rows.append(
+        ),
         _make_valid_row(
             event_id="evt_002",
             event_status="pending",
             timestamp=datetime(2026, 12, 1, 10, 0),
-        )
-    )
-    rows.append(
+        ),
         _make_valid_row(
             event_id="evt_001",
             event_status="success",
             timestamp=datetime(2026, 12, 1, 10, 20),
-        )
-    )
+        ),
+    ]
 
     df = _build_flattened_df(spark_session, rows)
+    result_rows = deduplicate_webhooks(df).collect()
 
-    df = deduplicate_webhooks(df)
-    df_row = df.collect()[0]
-    assert df.count() == 1
-    assert len(df.columns) == 16
-    assert df_row["event_status"] == "success"
+    assert len(result_rows) == 1
+    assert result_rows[0]["event_status"] == "success"
+    assert result_rows[0]["event_id"] == "evt_001"
 
 
 def test_deduplicate_webhooks_preserves_distinct_transactions(
@@ -565,12 +595,12 @@ def test_deduplicate_webhooks_preserves_distinct_transactions(
     ]
 
     df = _build_flattened_df(spark_session, rows)
-    df = deduplicate_webhooks(df)
-    df_collected = df.collect()
+    result_df = deduplicate_webhooks(df)
+    df_collected = result_df.collect()
     actual_id = {(row["event_id"], row["transaction_id"]) for row in df_collected}
 
-    assert df.count() == 3
-    assert len(df.columns) == 16
+    assert result_df.columns == EXPECTED_SILVER_COLUMNS
+    assert len(df_collected) == 3
     assert actual_id == {
         ("evt_001", "trx_001"),
         ("evt_002", "trx_002"),
@@ -584,21 +614,173 @@ def test_deduplicate_webhooks_handles_identical_timestamps_deterministically(
     rows = [_make_valid_row(event_id="evt_001"), _make_valid_row(event_id="evt_002")]
 
     df = _build_flattened_df(spark_session, rows)
-    df = deduplicate_webhooks(df)
-    df_row = df.collect()[0]
+    result_rows = deduplicate_webhooks(df).collect()
 
-    assert df.count() == 1
-    assert len(df.columns) == 16
-    assert df_row["event_id"] == "evt_002"
+    assert len(result_rows) == 1
+    assert result_rows[0]["event_id"] == "evt_002"
 
 
 def test_deduplicate_webhooks_preserves_schema_and_handles_empty_df(
     spark_session: SparkSession,
 ):
-    rows = []
-    df = _build_flattened_df(spark_session, rows)
-    df = deduplicate_webhooks(df)
+    non_empty_df = _build_flattened_df(spark_session, [_make_valid_row()])
+    non_empty_result = deduplicate_webhooks(non_empty_df)
+    assert non_empty_result.columns == EXPECTED_SILVER_COLUMNS
+    assert "rank" not in non_empty_result.columns
 
-    assert df.count() == 0
-    assert len(df.columns) == 16
-    assert "rank" not in df.columns
+    empty_df = _build_flattened_df(spark_session, [])
+    empty_result = deduplicate_webhooks(empty_df)
+    assert empty_result.count() == 0
+    assert empty_result.columns == EXPECTED_SILVER_COLUMNS
+    assert "rank" not in empty_result.columns
+
+
+def test_upsert_webhooks_creates_new_delta_table_on_initial_load(
+    spark_session: SparkSession, tmp_path: Path
+):
+    """Verify initial upsert creates a Delta table with all rows and 16 contract columns."""
+    target_path = str(tmp_path / "silver_webhooks")
+    rows = [
+        _make_valid_row(event_id="evt_001", transaction_id="trx_001"),
+        _make_valid_row(event_id="evt_002", transaction_id="trx_002"),
+    ]
+    df = _build_flattened_df(spark_session, rows)
+
+    upsert_webhooks_to_silver_delta(spark_session, df, target_path)
+
+    assert DeltaTable.isDeltaTable(spark_session, target_path)
+    loaded_df = spark_session.read.format("delta").load(target_path)
+    assert loaded_df.columns == EXPECTED_SILVER_COLUMNS
+    loaded_rows = loaded_df.collect()
+    assert len(loaded_rows) == 2
+    assert {r["transaction_id"] for r in loaded_rows} == {"trx_001", "trx_002"}
+
+
+def test_upsert_webhooks_updates_existing_transaction_with_newer_timestamp(
+    spark_session: SparkSession, tmp_path: Path
+):
+    """Verify Delta MERGE updates an existing transaction when timestamp is newer."""
+    target_path = str(tmp_path / "silver_webhooks")
+    initial_df = _build_flattened_df(
+        spark_session,
+        [
+            _make_valid_row(
+                event_id="evt_001",
+                transaction_id="trx_001",
+                event_status="pending",
+                timestamp=datetime(2026, 12, 1, 10, 0),
+            )
+        ],
+    )
+    upsert_webhooks_to_silver_delta(spark_session, initial_df, target_path)
+
+    incremental_df = _build_flattened_df(
+        spark_session,
+        [
+            _make_valid_row(
+                event_id="evt_002",
+                transaction_id="trx_001",
+                event_status="success",
+                timestamp=datetime(2026, 12, 1, 10, 15),
+            ),
+            _make_valid_row(
+                event_id="evt_003",
+                transaction_id="trx_002",
+                event_status="pending",
+                timestamp=datetime(2026, 12, 1, 10, 15),
+            ),
+        ],
+    )
+    upsert_webhooks_to_silver_delta(spark_session, incremental_df, target_path)
+
+    loaded_rows = spark_session.read.format("delta").load(target_path).collect()
+    by_trx = {row["transaction_id"]: row for row in loaded_rows}
+    assert len(loaded_rows) == 2
+    assert by_trx["trx_001"]["event_status"] == "success"
+    assert by_trx["trx_001"]["event_id"] == "evt_002"
+    assert by_trx["trx_002"]["event_status"] == "pending"
+
+
+def test_upsert_webhooks_is_idempotent_on_duplicate_batch_rerun(
+    spark_session: SparkSession, tmp_path: Path
+):
+    """Verify re-running upsert with identical data neither duplicates nor alters rows."""
+    target_path = str(tmp_path / "silver_webhooks")
+    batch_df = _build_flattened_df(
+        spark_session,
+        [
+            _make_valid_row(event_id="evt_001", transaction_id="trx_001"),
+            _make_valid_row(event_id="evt_002", transaction_id="trx_002"),
+        ],
+    )
+
+    expected_rows = sorted(batch_df.collect(), key=lambda r: r["transaction_id"])
+
+    upsert_webhooks_to_silver_delta(spark_session, batch_df, target_path)
+    upsert_webhooks_to_silver_delta(spark_session, batch_df, target_path)
+
+    loaded_rows = spark_session.read.format("delta").load(target_path).collect()
+    assert len(loaded_rows) == 2
+    assert sorted(loaded_rows, key=lambda r: r["transaction_id"]) == expected_rows
+
+
+def test_upsert_webhooks_ignores_stale_out_of_order_events(
+    spark_session: SparkSession, tmp_path: Path
+):
+    """Verify late-arriving older events do not overwrite newer state in Delta Silver."""
+    target_path = str(tmp_path / "silver_webhooks")
+    newer_df = _build_flattened_df(
+        spark_session,
+        [
+            _make_valid_row(
+                event_id="evt_002",
+                transaction_id="trx_001",
+                event_status="success",
+                timestamp=datetime(2026, 12, 1, 10, 20),
+            )
+        ],
+    )
+    upsert_webhooks_to_silver_delta(spark_session, newer_df, target_path)
+
+    stale_df = _build_flattened_df(
+        spark_session,
+        [
+            _make_valid_row(
+                event_id="evt_001",
+                transaction_id="trx_001",
+                event_status="pending",
+                timestamp=datetime(2026, 12, 1, 10, 5),
+            )
+        ],
+    )
+    upsert_webhooks_to_silver_delta(spark_session, stale_df, target_path)
+
+    loaded_rows = spark_session.read.format("delta").load(target_path).collect()
+    assert len(loaded_rows) == 1
+    assert loaded_rows[0]["event_status"] == "success"
+    assert loaded_rows[0]["event_id"] == "evt_002"
+
+
+def test_upsert_webhooks_handles_empty_dataframe_safely(
+    spark_session: SparkSession, tmp_path: Path
+):
+    """Verify empty DataFrame safely initializes an empty Delta table and preserves existing rows."""
+    empty_target = str(tmp_path / "silver_empty")
+    empty_df = _build_flattened_df(spark_session, [])
+
+    upsert_webhooks_to_silver_delta(spark_session, empty_df, empty_target)
+    assert DeltaTable.isDeltaTable(spark_session, empty_target)
+    init_loaded = spark_session.read.format("delta").load(empty_target)
+    assert init_loaded.count() == 0
+    assert init_loaded.columns == EXPECTED_SILVER_COLUMNS
+
+    populated_target = str(tmp_path / "silver_populated")
+    initial_df = _build_flattened_df(
+        spark_session, [_make_valid_row(event_id="evt_001", transaction_id="trx_001")]
+    )
+    upsert_webhooks_to_silver_delta(spark_session, initial_df, populated_target)
+    upsert_webhooks_to_silver_delta(spark_session, empty_df, populated_target)
+
+    loaded_rows = spark_session.read.format("delta").load(populated_target).collect()
+    assert len(loaded_rows) == 1
+    assert loaded_rows[0]["transaction_id"] == "trx_001"
