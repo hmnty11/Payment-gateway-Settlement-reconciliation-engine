@@ -859,3 +859,61 @@ def test_run_webhooks_bronze_to_silver_end_to_end_splits_silver_and_quarantine(
 
     assert quarantine_df.count() == 1
     assert q_row["rejection_reason"] == "INVALID_CURRENCY"
+
+
+def test_run_webhooks_bronze_to_silver_tracks_checkpoint_incrementally(
+    spark_session: SparkSession, tmp_path: Path
+):
+    bronze_dir = Path(tmp_path / "bronze")
+    os.mkdir(bronze_dir)
+    silver_dir = str(tmp_path / "silver")
+    quarantine_dir = str(tmp_path / "quarantine")
+    checkpoint_dir = str(tmp_path / "checkpoint")
+
+    batch_1 = [
+        _make_raw_row(
+            event_id="evt_001",
+            timestamp="2026-12-02T10:02:00",
+            transaction={
+                "transaction_id": "trx_001",
+                "reference_id": "ref_0001",
+                "gateway_name": "midtrans",
+                "payment_method": "bank_transfer",
+                "amount": "150000.50",
+                "currency": "IDR",
+            },
+            event={"status": "success"},
+        )
+    ]
+
+    batch_2 = [
+        _make_raw_row(
+            event_id="evt_002",
+            timestamp="2026-12-03T10:00:00",
+            transaction={
+                "transaction_id": "trx_002",
+                "reference_id": "ref_00002",
+                "gateway_name": "midtrans",
+                "payment_method": "bank_transfer",
+                "amount": "150000.50",
+                "currency": "IDR",
+            },
+            event={"status": "success"},
+        )
+    ]
+
+    # inserting batch 1 into folder
+    with open(bronze_dir / "webhooks_1.json", "w") as f:
+        json.dump(batch_1, f)
+
+    run_webhooks_bronze_to_silver(
+        spark_session, str(bronze_dir), silver_dir, quarantine_dir, checkpoint_dir
+    )
+
+    # inserting batch 2 into folder
+    with open(bronze_dir / "webhooks_2.json", "w") as f:
+        json.dump(batch_2, f)
+
+    run_webhooks_bronze_to_silver(
+        spark_session, str(bronze_dir), silver_dir, quarantine_dir, checkpoint_dir
+    )
