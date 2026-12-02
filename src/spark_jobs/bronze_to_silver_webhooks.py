@@ -309,7 +309,7 @@ def run_webhooks_bronze_to_silver(
     def _process_batch(batch_df: DataFrame, batch_id: int):
 
         normal_df, quarantine_df = quarantine_invalid_webhooks(batch_df)
-        quarantine_df.write.format("delta").mode("append")
+        quarantine_df.write.format("delta").mode("append").save(quarantine_path)
         dedup_df = deduplicate_webhooks(normal_df)
 
         upsert_webhooks_to_silver_delta(spark, dedup_df, silver_path)
