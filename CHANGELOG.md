@@ -2,6 +2,35 @@
 
 <!-- version list -->
 
+## v1.11.0 (2026-12-02)
+
+### Bug Fixes
+
+- **silver**: Quarantined be save into path
+  ([`45f7a90`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/45f7a9095a10efa4a009cce9c7cef48fb1650cb0))
+
+### Chores
+
+- **silver**: Sync in uv.lock version into 1.10.0
+  ([`796a84b`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/796a84b08a3c78290d21a4c32438ebd12a3b2c3e))
+
+### Documentation
+
+- **readme**: Update progress and function spec
+  ([`a2ea9a5`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/a2ea9a56d2be177fde7fb3870c0ce0bbb023109d))
+
+### Features
+
+- **silver**: Run webhooks from bronze to silver(running and orchestrate every function for webhook)
+  to transform into silver
+  ([`39f316a`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/39f316af1194a43b42527b4dd1df86b26ac4b12d))
+
+### Testing
+
+- **silver**: Test splits silver and quarantine
+  ([`de6b326`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/de6b326fbc7083b73f539762bf44a615642daeb5))
+
+
 ## v1.10.0 (2026-12-01)
 
 ### Chores
