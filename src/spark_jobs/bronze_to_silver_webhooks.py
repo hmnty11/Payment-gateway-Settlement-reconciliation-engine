@@ -5,7 +5,13 @@ from __future__ import annotations
 import pyspark.sql.functions as F
 from delta.tables import DeltaTable
 from pyspark.sql import DataFrame, SparkSession
-from pyspark.sql.types import DecimalType, StringType, TimestampType
+from pyspark.sql.types import (
+    DecimalType,
+    StringType,
+    StructField,
+    StructType,
+    TimestampType,
+)
 from pyspark.sql.window import Window
 
 from payment_recon.config import BRONZE_WEBHOOKS_PATH, ENV_MODE
@@ -209,6 +215,110 @@ def upsert_webhooks_to_silver_delta(
         ).whenMatchedUpdateAll(
             "source.timestamp >= target.timestamp"
         ).whenNotMatchedInsertAll().execute()
+
+
+BRONZE_WEBHOOK_SCHEMA = StructType(
+    [
+        StructField("_corrupt_record", StringType(), True),
+        StructField("event_id", StringType(), True),
+        StructField("timestamp", StringType(), True),
+        StructField("environment", StringType(), True),
+        StructField("log_level", StringType(), True),
+        StructField(
+            "actor",
+            StructType(
+                [
+                    StructField("ip_address", StringType(), True),
+                    StructField("user_id", StringType(), True),
+                ]
+            ),
+            True,
+        ),
+        StructField(
+            "event",
+            StructType(
+                [
+                    StructField("status", StringType(), True),
+                ]
+            ),
+            True,
+        ),
+        StructField(
+            "transaction",
+            StructType(
+                [
+                    StructField("transaction_id", StringType(), True),
+                    StructField("reference_id", StringType(), True),
+                    StructField("gateway_name", StringType(), True),
+                    StructField("payment_method", StringType(), True),
+                    StructField("amount", StringType(), True),
+                    StructField("currency", StringType(), True),
+                ]
+            ),
+            True,
+        ),
+        StructField(
+            "payment_gateway_response",
+            StructType(
+                [
+                    StructField("status_code", StringType(), True),
+                    StructField("approval_code", StringType(), True),
+                ]
+            ),
+            True,
+        ),
+        StructField(
+            "trace",
+            StructType(
+                [
+                    StructField("trace_id", StringType(), True),
+                ]
+            ),
+            True,
+        ),
+    ]
+)
+
+
+def run_webhooks_bronze_to_silver(
+    spark: SparkSession,
+    bronze_path: str,
+    silver_path: str,
+    quarantine_path: str,
+    checkpoint_path: str,
+    watermark_delay: str = "1 hour",
+) -> None:
+    """
+    working as an orchestrator on module and orchestrate  every transformation function and webhooks containment
+    using pyspark structure streaming with checkpointing and watermarking
+    """
+    # stream read on json using schema
+    raw_stream_df = spark.readStream.json(
+        path=bronze_path,
+        schema=BRONZE_WEBHOOK_SCHEMA,
+        multiLine=True,
+        recursiveFileLookup=True,
+        mode="PERMISSIVE",
+    )
+
+    # transformation and watermarking
+    flattened_df = flatten_and_cast_webhooks(raw_stream_df)
+    watermark_df = flattened_df.withWatermark("timestamp", watermark_delay)
+
+    # micro batch exceution
+    def _process_batch(batch_df: DataFrame, batch_id: int):
+
+        normal_df, quarantine_df = quarantine_invalid_webhooks(batch_df)
+        quarantine_df.write.format("delta").mode("append")
+        dedup_df = deduplicate_webhooks(normal_df)
+
+        upsert_webhooks_to_silver_delta(spark, dedup_df, silver_path)
+
+    # run stream
+    watermark_df.writeStream.foreachBatch(_process_batch).option(
+        "checkpointLocation",
+        checkpoint_path,
+    ).trigger(availableNow=True).start().awaitTermination()
 
 
 if __name__ == "__main__":
