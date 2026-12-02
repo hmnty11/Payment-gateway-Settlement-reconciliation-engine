@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import os
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
@@ -22,6 +24,7 @@ from spark_jobs.bronze_to_silver_webhooks import (
     deduplicate_webhooks,
     flatten_and_cast_webhooks,
     quarantine_invalid_webhooks,
+    run_webhooks_bronze_to_silver,
     upsert_webhooks_to_silver_delta,
 )
 
@@ -784,3 +787,75 @@ def test_upsert_webhooks_handles_empty_dataframe_safely(
     loaded_rows = spark_session.read.format("delta").load(populated_target).collect()
     assert len(loaded_rows) == 1
     assert loaded_rows[0]["transaction_id"] == "trx_001"
+
+
+def test_run_webhooks_bronze_to_silver_end_to_end_splits_silver_and_quarantine(
+    spark_session: SparkSession, tmp_path: Path
+):
+    bronze_dir = Path(tmp_path / "bronze")
+    os.mkdir(bronze_dir)
+    silver_dir = str(tmp_path / "silver")
+    quarantine_dir = str(tmp_path / "quarantine")
+    checkpoint_dir = str(tmp_path / "checkpoint")
+
+    raw_json = [
+        _make_raw_row(
+            event_id="evt_001",
+            timestamp="2026-12-02T10:00:00",
+            transaction={
+                "transaction_id": "trx_001",
+                "reference_id": "ref_98765",
+                "gateway_name": "midtrans",
+                "payment_method": "bank_transfer",
+                "amount": "150000.50",
+                "currency": "IDR",
+            },
+            event={"status": "pending"},
+        ),
+        _make_raw_row(
+            event_id="evt_004",
+            timestamp="2026-12-02T10:02:00",
+            transaction={
+                "transaction_id": "trx_001",
+                "reference_id": "ref_98765",
+                "gateway_name": "midtrans",
+                "payment_method": "bank_transfer",
+                "amount": "150000.50",
+                "currency": "IDR",
+            },
+            event={"status": "success"},
+        ),
+        _make_raw_row(
+            event_id="evt_003",
+            transaction={
+                "transaction_id": "trx_12345",
+                "reference_id": "ref_98765",
+                "gateway_name": "midtrans",
+                "payment_method": "bank_transfer",
+                "amount": "150000.50",
+                "currency": "BTC",
+            },
+        ),
+    ]
+
+    with open(bronze_dir / "webhooks.json", "w") as f:
+        json.dump(raw_json, f)
+
+    run_webhooks_bronze_to_silver(
+        spark_session, str(bronze_dir), silver_dir, quarantine_dir, checkpoint_dir
+    )
+
+    silver_df = spark_session.read.format("delta").load(silver_dir)
+    silver_row = silver_df.collect()[0]
+
+    quarantine_df = spark_session.read.format("delta").load(quarantine_dir)
+    q_row = quarantine_df.collect()[0]
+
+    assert len(raw_json) == 3
+    assert silver_df.count() == 1
+    assert len(silver_df.columns) == 16
+    assert silver_row["transaction_id"] == "trx_001"
+    assert silver_row["event_status"] == "success"
+
+    assert quarantine_df.count() == 1
+    assert q_row["rejection_reason"] == "INVALID_CURRENCY"
