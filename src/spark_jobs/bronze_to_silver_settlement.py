@@ -10,6 +10,8 @@ from pyspark.sql.types import (
     StructType,
 )
 
+SUPPORTED_CURRENCIES: tuple[str, ...] = ("IDR", "USD", "SGD", "EUR")
+
 BRONZE_SETTLEMENT_SCHEMA = StructType(
     [
         StructField("_corrupt_record", StringType(), True),
