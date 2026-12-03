@@ -917,3 +917,17 @@ def test_run_webhooks_bronze_to_silver_tracks_checkpoint_incrementally(
     run_webhooks_bronze_to_silver(
         spark_session, str(bronze_dir), silver_dir, quarantine_dir, checkpoint_dir
     )
+
+    silver_df = spark_session.read.format("delta").load(silver_dir)
+    actual_id = {
+        (row["transaction_id"], row["event_id"]) for row in silver_df.collect()
+    }
+
+    assert silver_df.count() == 2
+    assert len(silver_df.columns) == 16
+    assert actual_id == {("trx_001", "evt_001"), ("trx_002", "evt_002")}
+
+    assert (Path(checkpoint_dir) / "commits").exists()
+    assert (Path(checkpoint_dir) / "sources/").exists()
+    assert (Path(checkpoint_dir) / "offsets").exists()
+    assert (Path(checkpoint_dir) / "metadata").exists()
