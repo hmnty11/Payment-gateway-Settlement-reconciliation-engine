@@ -46,7 +46,7 @@ def cast_and_clean_settlements(df: DataFrame) -> DataFrame:
         F.trim(F.col("applied_fx_rate"))
         .cast(DecimalType(12, 4))
         .alias("applied_fx_rate"),
-        F.trim(F.upper(F.col("bank_name")).cast(StringType()).alias("bank_name")),
+        F.trim(F.upper(F.col("bank_name")).cast(StringType())).alias("bank_name"),
     ]
 
     if "_corrupt_record" in df.columns:
