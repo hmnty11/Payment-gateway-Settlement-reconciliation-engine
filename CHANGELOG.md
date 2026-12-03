@@ -2,6 +2,41 @@
 
 <!-- version list -->
 
+## v1.12.0 (2026-12-03)
+
+### Bug Fixes
+
+- **silver**: .alias in the end
+  ([`946304a`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/946304abda29e13f2eb8338a64642609e92f92b3))
+
+- **silver**: Wrong cast
+  ([`906825d`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/906825d25a76ddab7bb1d15c2dbd4a335058fa8b))
+
+### Chores
+
+- Add supported currency
+  ([`6502fd9`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/6502fd93c8225e436f9ef9917e0613c1cc0f6685))
+
+- Uv.lock sync in version 1.11.0
+  ([`23079b0`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/23079b0b1377311461f711af586d476e3b107c8f))
+
+### Features
+
+- **silver**: Cast and clean settlements
+  ([`93ac92a`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/93ac92a3765c610178aaa74e2baa39b8159fafec))
+
+### Testing
+
+- **silver**: Appliest watermark an preserves latest state only
+  ([`a311f43`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/a311f43dd36f03a1127352102d3f4c9a76d2975c))
+
+- **silver**: Silver can handle into quarantine dir
+  ([`485d966`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/485d966907ea4ee50d5d48524f23fdaed1624d29))
+
+- **silver**: Test incremental checkpoint
+  ([`784e843`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/784e843ae6be71109b7293781d13298e1aaa99c5))
+
+
 ## v1.11.0 (2026-12-02)
 
 ### Bug Fixes
