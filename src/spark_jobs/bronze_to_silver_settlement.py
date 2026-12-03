@@ -36,7 +36,7 @@ def cast_and_clean_settlements(df: DataFrame) -> DataFrame:
         F.trim(F.col("transaction_date")).cast(DateType()).alias("transaction_date"),
         F.trim(F.col("settlement_date")).cast(DateType()).alias("settlement_date"),
         F.trim(F.col("gross_amount")).cast(DecimalType(18, 2)).alias("gross_amount"),
-        F.trim(F.col("fee_amount")).cast(StringType(18, 2)).alias("fee_amount"),
+        F.trim(F.col("fee_amount")).cast(DecimalType(18, 2)).alias("fee_amount"),
         F.trim(F.col("net_settled_amount"))
         .cast(DecimalType(18, 2))
         .alias("net_settled_amount"),
