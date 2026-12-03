@@ -931,3 +931,31 @@ def test_run_webhooks_bronze_to_silver_tracks_checkpoint_incrementally(
     assert (Path(checkpoint_dir) / "sources/").exists()
     assert (Path(checkpoint_dir) / "offsets").exists()
     assert (Path(checkpoint_dir) / "metadata").exists()
+
+
+def test_run_webhooks_bronze_to_silver_handles_corrupt_json_file_to_quarantine(
+    spark_session: SparkSession, tmp_path: Path
+):
+
+    bronze_dir = Path(tmp_path / "bronze")
+    os.mkdir(bronze_dir)
+    silver_dir = str(tmp_path / "silver")
+    quarantine_dir = str(tmp_path / "quarantine")
+    checkpoint_dir = str(tmp_path / "checkpoint")
+
+    with open(bronze_dir / "webhook.json", "w") as f:
+        f.write(
+            'event_id=123,timestamp=11, transaction={"transaction_id": trx_001, "reference_id": "error","gateway_name": "midtrans","payment_method": "bank_transfer","amount": "150000.50","currency": "IDR",},event={"status": "pending"}'
+        )
+
+    run_webhooks_bronze_to_silver(
+        spark_session, str(bronze_dir), silver_dir, quarantine_dir, checkpoint_dir
+    )
+
+    silver_df = spark_session.read.format("delta").load(silver_dir)
+    quarantine_df = spark_session.read.format("delta").load(quarantine_dir)
+    q_row = quarantine_df.collect()[0]
+
+    assert silver_df.count() == 0
+    assert quarantine_df.count() == 1
+    assert "MALFORMED_JSON" in q_row["rejection_reason"]
