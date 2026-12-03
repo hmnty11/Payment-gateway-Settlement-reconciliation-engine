@@ -959,3 +959,75 @@ def test_run_webhooks_bronze_to_silver_handles_corrupt_json_file_to_quarantine(
     assert silver_df.count() == 0
     assert quarantine_df.count() == 1
     assert "MALFORMED_JSON" in q_row["rejection_reason"]
+
+
+def test_run_webhooks_bronze_to_silver_applies_custom_watermark_and_preserves_latest_state(
+    spark_session: SparkSession, tmp_path: Path
+):
+    bronze_dir = Path(tmp_path / "bronze")
+    os.mkdir(bronze_dir)
+    silver_dir = str(tmp_path / "silver")
+    quarantine_dir = str(tmp_path / "quarantine")
+    checkpoint_dir = str(tmp_path / "checkpoint")
+
+    batch_1 = [
+        _make_raw_row(
+            event_id="evt_001",
+            timestamp="2026-12-03T10:30:00",
+            transaction={
+                "transaction_id": "trx_001",
+                "reference_id": "ref_00002",
+                "gateway_name": "midtrans",
+                "payment_method": "bank_transfer",
+                "amount": "150000.50",
+                "currency": "IDR",
+            },
+            event={"status": "success"},
+        )
+    ]
+
+    with open(bronze_dir / "batch_1.json", "w") as f:
+        json.dump(batch_1, f)
+
+    run_webhooks_bronze_to_silver(
+        spark_session,
+        str(bronze_dir),
+        silver_dir,
+        quarantine_dir,
+        checkpoint_dir,
+        "15 minutes",
+    )
+
+    batch_2 = [
+        _make_raw_row(
+            event_id="evt_001",
+            timestamp="2026-12-03T10:05:00",
+            transaction={
+                "transaction_id": "trx_001",
+                "reference_id": "ref_00002",
+                "gateway_name": "midtrans",
+                "payment_method": "bank_transfer",
+                "amount": "150000.50",
+                "currency": "IDR",
+            },
+            event={"status": "pending"},
+        )
+    ]
+
+    with open(bronze_dir / "batch_2.json", "w") as f:
+        json.dump(batch_2, f)
+
+    run_webhooks_bronze_to_silver(
+        spark_session,
+        str(bronze_dir),
+        silver_dir,
+        quarantine_dir,
+        checkpoint_dir,
+        "15 minutes",
+    )
+
+    silver_df = spark_session.read.format("delta").load(silver_dir)
+    s_row = silver_df.collect()[0]
+
+    assert silver_df.count() == 1
+    assert s_row["event_status"] == "success"
