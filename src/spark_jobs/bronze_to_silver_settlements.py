@@ -33,18 +33,22 @@ def cast_and_clean_settlements(df: DataFrame) -> DataFrame:
     selected_column = [
         F.trim(F.col("settlement_id")).cast(StringType()).alias("settlement_id"),
         F.trim(F.col("transaction_id")).cast(StringType()).alias("transaction_id"),
-        F.trim(F.col("transaction_date")).cast(DateType()).alias("transaction_date"),
-        F.trim(F.col("settlement_date")).cast(DateType()).alias("settlement_date"),
-        F.trim(F.col("gross_amount")).cast(DecimalType(18, 2)).alias("gross_amount"),
-        F.trim(F.col("fee_amount")).cast(DecimalType(18, 2)).alias("fee_amount"),
+        F.trim(F.col("transaction_date"))
+        .try_cast(DateType())
+        .alias("transaction_date"),
+        F.trim(F.col("settlement_date")).try_cast(DateType()).alias("settlement_date"),
+        F.trim(F.col("gross_amount"))
+        .try_cast(DecimalType(18, 2))
+        .alias("gross_amount"),
+        F.trim(F.col("fee_amount")).try_cast(DecimalType(18, 2)).alias("fee_amount"),
         F.trim(F.col("net_settled_amount"))
-        .cast(DecimalType(18, 2))
+        .try_cast(DecimalType(18, 2))
         .alias("net_settled_amount"),
         F.trim(F.upper(F.col("settlement_currency")))
         .cast(StringType())
         .alias("settlement_currency"),
         F.trim(F.col("applied_fx_rate"))
-        .cast(DecimalType(12, 4))
+        .try_cast(DecimalType(12, 4))
         .alias("applied_fx_rate"),
         F.trim(F.upper(F.col("bank_name")).cast(StringType())).alias("bank_name"),
     ]
