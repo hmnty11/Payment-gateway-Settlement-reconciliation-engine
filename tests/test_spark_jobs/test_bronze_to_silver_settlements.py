@@ -5,7 +5,7 @@ from decimal import Decimal
 from typing import Any
 
 from pyspark.sql import DataFrame, SparkSession
-from pyspark.sql.types import StringType, StructField, StructType
+from pyspark.sql.types import DateType, DecimalType, StringType, StructField, StructType
 
 from spark_jobs.bronze_to_silver_settlements import cast_and_clean_settlements
 
@@ -16,11 +16,11 @@ def _make_raw_settlement_row(**overrides: Any) -> dict[str, Any]:
         "transaction_id": "trx_001",
         "transaction_date": "2026-12-01",
         "settlement_date": "2026-12-05",
-        "gross_amount": Decimal(250000),
-        "fee_amount": Decimal(10000),
-        "net_settled_amount": Decimal(240000),
+        "gross_amount": "2500000.00",
+        "fee_amount": "10000.00",
+        "net_settled_amount": "240000.00",
         "settlement_currency": "IDR",
-        "applied_fx_rate": Decimal("3.12"),
+        "applied_fx_rate": "3.1245",
         "bank_name": "BCA",
     }
 
@@ -68,3 +68,57 @@ def test_cast_and_clean_settlements_happy_path(spark_session: SparkSession):
     assert isinstance(row_df["fee_amount"], Decimal)
     assert isinstance(row_df["applied_fx_rate"], Decimal)
     assert isinstance(row_df["net_settled_amount"], Decimal)
+
+
+EXPECTED_SETTLEMENT_COLUMNS = [
+    "settlement_id",
+    "transaction_id",
+    "transaction_date",
+    "settlement_date",
+    "gross_amount",
+    "fee_amount",
+    "net_settled_amount",
+    "settlement_currency",
+    "applied_fx_rate",
+    "bank_name",
+]
+
+
+def test_cast_and_clean_settlements_schema_and_null_boundary(
+    spark_session: SparkSession,
+):
+    row = [
+        _make_raw_settlement_row(
+            transaction_date=None,
+            net_settled_amount=" ",
+            settlement_date="date",
+            gross_amount=" abc",
+        )
+    ]
+    empty = []
+    df = _build_raw_settlement_df(spark_session, row)
+    empty_df = _build_raw_settlement_df(spark_session, empty)
+
+    clean_df = cast_and_clean_settlements(df)
+    empty_df = cast_and_clean_settlements(empty_df)
+
+    schema_dict = {field.name: field.dataType for field in clean_df.schema.fields}
+    row_df = clean_df.collect()[0]
+
+    assert list(schema_dict.keys()) == EXPECTED_SETTLEMENT_COLUMNS
+    assert schema_dict["settlement_id"] == StringType()
+    assert schema_dict["transaction_id"] == StringType()
+    assert schema_dict["transaction_date"] == DateType()
+    assert schema_dict["settlement_date"] == DateType()
+    assert schema_dict["gross_amount"] == DecimalType(18, 2)
+    assert schema_dict["fee_amount"] == DecimalType(18, 2)
+    assert schema_dict["net_settled_amount"] == DecimalType(18, 2)
+    assert schema_dict["settlement_currency"] == StringType()
+    assert schema_dict["applied_fx_rate"] == DecimalType(12, 4)
+    assert schema_dict["bank_name"] == StringType()
+
+    assert empty_df.count() == 0
+    assert row_df["transaction_date"] is None
+    assert row_df["net_settled_amount"] is None
+    assert row_df["settlement_date"] is None
+    assert row_df["gross_amount"] is None
