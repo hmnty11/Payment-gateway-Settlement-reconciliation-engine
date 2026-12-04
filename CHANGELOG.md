@@ -2,6 +2,27 @@
 
 <!-- version list -->
 
+## v1.12.1 (2026-12-04)
+
+### Bug Fixes
+
+- **silver**: Using try_cast for vulnarable datatypes
+  ([`2275647`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/22756476418e6452a91f75d072748a76a9372476))
+
+### Chores
+
+- Sync in uv. lock into version 1.12.0
+  ([`37213c0`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/37213c02a36ca725cb2fbf1ec946ad2c0d98f58f))
+
+### Testing
+
+- **silver**: Schema and null boundary for settlements
+  ([`e610e69`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/e610e690a13290b478735720853ac4ddb83a0296))
+
+- **silver**: Settlements preserves corrupt record when present
+  ([`f071a67`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/f071a6765a3d864201be8e16676ffb014aea6306))
+
+
 ## v1.12.0 (2026-12-03)
 
 ### Bug Fixes
