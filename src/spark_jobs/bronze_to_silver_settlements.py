@@ -61,3 +61,87 @@ def cast_and_clean_settlements(df: DataFrame) -> DataFrame:
         )
 
     return df.select(*selected_column)
+
+
+def quarantine_invalid_settlements(df: DataFrame) -> tuple[DataFrame, DataFrame]:
+
+    # rule declaration
+    corrupt_check = F.when(F.col("_corrupt_record").isNotNull(), F.lit("MALFORMED_CSV"))
+    currency_check = F.when(
+        (
+            (F.col("settlement_currency").isNull())
+            | ~F.col("settlement_currency").isin(*SUPPORTED_CURRENCIES)
+        ),
+        F.lit("INVALID_CURRENCY"),
+    )
+
+    id_check = F.when(
+        (F.col("settlement_id").isNull()) | (F.col("settlement_id") == ""),
+        F.lit("MISSING_SETTLEMENT_ID"),
+    ).when(
+        (F.col("transaction_id").isNull()) | (F.col("transaction_id") == ""),
+        F.lit("MISSING_TRANSACTION_ID"),
+    )
+
+    amount_check = (
+        F.when(
+            (F.col("gross_amount").isNull())
+            | (F.col("fee_amount").isNull())
+            | (F.col("net_settled_amount").isNull()),
+            F.lit("INVALID_AMOUNT"),
+        )
+        .when(
+            (
+                F.col("gross_amount")
+                | F.col("fee_amount")
+                | F.col("net_settled_amount")
+                <= 0
+            ),
+            F.lit("NEGATIVE_AMOUNT"),
+        )
+        .when(
+            (
+                F.col("net_settled_amount")
+                != (F.col("gross_amount") - F.col("fee_amount"))
+            ),
+            F.lit("MISMATCH_AMOUNT"),
+        ),
+    )
+
+    datetime_check = F.when(
+        (F.col("transaction_date").isNull())
+        | (F.col("settlement_date").isNull())
+        | (F.col("settlement_date") < F.col("transaction_date")),
+        F.lit("INVALID_DATE"),
+    )
+
+    fx_rate = F.when(
+        (F.col("applied_fx_rate").isNull()) | (F.col("applied_fx_rate") <= 0),
+        F.lit("INVALID_FX_RATE"),
+    )
+
+    # rules list
+    rule_list = [
+        id_check,
+        datetime_check,
+        amount_check,
+        fx_rate,
+        currency_check,
+    ]
+
+    if "_corrupt_column" in df.columns:
+        rule_list.append(corrupt_check)
+
+    # rejection
+    df = df.withColumn("rejection_reason", F.concat_ws("; ", *rule_list))
+
+    # split up
+    valid_df = df.filter(F.col("rejection_reason") == "")
+    quarantine_df = df.filter(F.col("rejection_reason") != "")
+
+    # cleaning up and tidying
+    valid_df = valid_df.drop("_corrupt_record", "rejection_reason")
+
+    # quarantined dataframe
+    quarantine_df = quarantine_df.withColumn("quarantined_at", F.current_timestamp())
+    return valid_df, quarantine_df
