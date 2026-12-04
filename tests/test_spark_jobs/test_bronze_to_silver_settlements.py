@@ -122,3 +122,17 @@ def test_cast_and_clean_settlements_schema_and_null_boundary(
     assert row_df["net_settled_amount"] is None
     assert row_df["settlement_date"] is None
     assert row_df["gross_amount"] is None
+
+
+def test_cast_and_clean_settlements_preserves_corrupt_record_when_present(
+    spark_session: SparkSession,
+):
+    row = [_make_raw_settlement_row()]
+
+    include_df = _build_raw_settlement_df(spark_session, row, True)
+    include_df = cast_and_clean_settlements(include_df)
+    not_include_df = _build_raw_settlement_df(spark_session, row, False)
+    not_include_df = cast_and_clean_settlements(not_include_df)
+
+    assert "_corrupt_record" in include_df.columns
+    assert "_corrupt_record" not in not_include_df.columns
