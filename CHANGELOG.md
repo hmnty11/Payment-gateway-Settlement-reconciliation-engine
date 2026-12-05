@@ -2,6 +2,35 @@
 
 <!-- version list -->
 
+## v1.13.0 (2026-12-05)
+
+### Bug Fixes
+
+- **silver**: Wrong synctax
+  ([`6cb296d`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/6cb296d4fa784600f2a415c43e512fce196b9a83))
+
+### Chores
+
+- Uv.lock sync into version 1.12.1
+  ([`c40aa40`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/c40aa40acd259f07b4a16b060f5887e51e40b669))
+
+### Features
+
+- **silver**: Dlq separate normal df and anomaly df
+  ([`14ff140`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/14ff1405aedc5cc047e6da001562f3e4eef66f45))
+
+### Testing
+
+- **silver**: Can reject missing ids
+  ([`7982924`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/7982924d4b21b49e0b6de1a393461c8496ac21cd))
+
+- **silver**: Rejects invalid date
+  ([`84cdc88`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/84cdc88faec460b60f385ade236aa2a29f8e4fc0))
+
+- **silver**: Settlements can separate valid and malformed csv into separate df
+  ([`1fcfef4`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/1fcfef4191fe352cd2be9188a04c8b119fe7eec1))
+
+
 ## v1.12.1 (2026-12-04)
 
 ### Bug Fixes
