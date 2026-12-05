@@ -4,6 +4,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Any
 
+import pytest
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql.types import DateType, DecimalType, StringType, StructField, StructType
 
@@ -11,7 +12,6 @@ from spark_jobs.bronze_to_silver_settlements import (
     cast_and_clean_settlements,
     quarantine_invalid_settlements,
 )
-import pytest
 
 
 def _make_raw_settlement_row(**overrides: Any) -> dict[str, Any]:
@@ -218,3 +218,18 @@ def test_quarantine_invalid_settlements_rejects_missing_ids(
     assert quarantine_df.count() == 1
     assert len(quarantine_df.columns) == 12
     assert q_row["rejection_reason"] == "MISSING_SETTLEMENT_ID; MISSING_TRANSACTION_ID"
+
+
+@pytest.mark.parametrize(
+    "date1,date2,",
+    [(None, None), (date(2026, 12, 2), date(2026, 12, 6))],
+)
+def test_quarantine_invalid_settlements_rejects_invalid_dates(
+    spark_session: SparkSession, date1, date2
+):
+    row = [_make_valid_row(settlement_date=date1, transaction_date=date2)]
+    df = _build_valid_settlement_df(spark_session, row)
+    _, quarantine_df = quarantine_invalid_settlements(df)
+    q_row = quarantine_df.collect()[0]
+
+    assert q_row["rejection_reason"] == "INVALID_DATE"
