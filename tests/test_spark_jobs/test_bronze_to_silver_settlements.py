@@ -11,6 +11,7 @@ from spark_jobs.bronze_to_silver_settlements import (
     cast_and_clean_settlements,
     quarantine_invalid_settlements,
 )
+import pytest
 
 
 def _make_raw_settlement_row(**overrides: Any) -> dict[str, Any]:
@@ -202,3 +203,18 @@ def test_quarantine_invalid_settlements_separates_valid_and_malformed_csv(
     assert quarantine_df.count() == 1
     assert q_row["rejection_reason"] == "MALFORMED_CSV"
     assert q_row["quarantined_at"] is not None
+
+
+@pytest.mark.parametrize("test_input", [None, " "])
+def test_quarantine_invalid_settlements_rejects_missing_ids(
+    spark_session: SparkSession, test_input
+):
+    row = [_make_valid_row(settlement_id=test_input, transaction_id=test_input)]
+    df = _build_valid_settlement_df(spark_session, row)
+    valid_df, quarantine_df = quarantine_invalid_settlements(df)
+
+    q_row = quarantine_df.collect()[0]
+    assert valid_df.count() == 0
+    assert quarantine_df.count() == 1
+    assert len(quarantine_df.columns) == 12
+    assert q_row["rejection_reason"] == "MISSING_SETTLEMENT_ID; MISSING_TRANSACTION_ID"
