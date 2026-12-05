@@ -7,7 +7,10 @@ from typing import Any
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql.types import DateType, DecimalType, StringType, StructField, StructType
 
-from spark_jobs.bronze_to_silver_settlements import cast_and_clean_settlements
+from spark_jobs.bronze_to_silver_settlements import (
+    cast_and_clean_settlements,
+    quarantine_invalid_settlements,
+)
 
 
 def _make_raw_settlement_row(**overrides: Any) -> dict[str, Any]:
@@ -136,3 +139,66 @@ def test_cast_and_clean_settlements_preserves_corrupt_record_when_present(
 
     assert "_corrupt_record" in include_df.columns
     assert "_corrupt_record" not in not_include_df.columns
+
+
+def _make_valid_row(**overrides: Any) -> dict[str, Any]:
+    row: dict[str, Any] = {
+        "settlement_id": "set_120312",
+        "transaction_id": "trx_001",
+        "transaction_date": date(2026, 12, 1),
+        "settlement_date": date(2026, 12, 5),
+        "gross_amount": Decimal(250000),
+        "fee_amount": Decimal(10000),
+        "net_settled_amount": Decimal(240000),
+        "settlement_currency": "IDR",
+        "applied_fx_rate": Decimal("3.1245"),
+        "bank_name": "BCA",
+    }
+
+    row.update(overrides)
+    return row
+
+
+def _build_valid_settlement_df(
+    spark_session: SparkSession, row, include_corrupt_record: bool = False
+) -> DataFrame:
+    schema = [
+        StructField("settlement_id", StringType(), True),
+        StructField("transaction_id", StringType(), True),
+        StructField("transaction_date", DateType(), True),
+        StructField("settlement_date", DateType(), True),
+        StructField("gross_amount", DecimalType(18, 2), True),
+        StructField("fee_amount", DecimalType(18, 2), True),
+        StructField("net_settled_amount", DecimalType(18, 2), True),
+        StructField("settlement_currency", StringType(), True),
+        StructField("applied_fx_rate", DecimalType(12, 4), True),
+        StructField("bank_name", StringType(), True),
+    ]
+    if include_corrupt_record:
+        schema.append(StructField("_corrupt_record", StringType(), True))
+
+    return spark_session.createDataFrame(row, StructType(schema))
+
+
+def test_quarantine_invalid_settlements_separates_valid_and_malformed_csv(
+    spark_session: SparkSession,
+):
+    row = [
+        _make_valid_row(fee_amount=Decimal("0.00"), net_settled_amount=Decimal(250000))
+    ]
+    row.append(_make_valid_row(_corrupt_record="set999"))
+
+    df = _build_valid_settlement_df(spark_session, row, True)
+    valid_df, quarantine_df = quarantine_invalid_settlements(df)
+
+    q_row = quarantine_df.collect()[0]
+
+    assert valid_df.count() == 1
+    assert len(valid_df.columns) == 10
+    assert "rejection_reason" not in valid_df.columns
+    assert "_corrupt_record" not in valid_df.columns
+    assert "quarantined_at" not in valid_df.columns
+
+    assert quarantine_df.count() == 1
+    assert q_row["rejection_reason"] == "MALFORMED_CSV"
+    assert q_row["quarantined_at"] is not None
