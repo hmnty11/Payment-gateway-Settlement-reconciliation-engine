@@ -233,3 +233,28 @@ def test_quarantine_invalid_settlements_rejects_invalid_dates(
     q_row = quarantine_df.collect()[0]
 
     assert q_row["rejection_reason"] == "INVALID_DATE"
+
+
+@pytest.mark.parametrize(
+    "input,input2,expected",
+    [
+        (None, None, "INVALID_AMOUNT"),
+        (Decimal(-200), Decimal(0), "NEGATIVE_AMOUNT; NET_AMOUNT_MISMATCH"),
+        (Decimal(300000), Decimal(20000), "NET_AMOUNT_MISMATCH"),
+    ],
+)
+def test_quarantine_invalid_settlements_rejects_invalid_or_mismatched_amounts(
+    spark_session: SparkSession, input, input2, expected
+):
+    row = [
+        _make_valid_row(
+            gross_amount=input,
+            fee_amount=input2,
+        )
+    ]
+    df = _build_valid_settlement_df(spark_session, row)
+    _, quarantine_df = quarantine_invalid_settlements(df)
+    q_row = quarantine_df.collect()[0]
+
+    assert quarantine_df.count() == 1
+    assert q_row["rejection_reason"] == expected
