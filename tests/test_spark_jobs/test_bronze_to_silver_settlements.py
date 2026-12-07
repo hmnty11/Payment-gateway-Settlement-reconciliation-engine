@@ -344,3 +344,14 @@ def test_deduplicate_settlements_keeps_latest_settlement_per_transaction_id(
 
     assert df.count() == 1
     assert df_row["settlement_id"] == expected
+
+
+def test_deduplicate_settlements_preserves_schema_and_empty_dataframe(
+    spark_session: SparkSession,
+):
+    df = _build_valid_settlement_df(spark_session, [])
+    df = deduplicate_settlements(df)
+
+    assert df.count() == 0
+    assert len(df.columns) == 10
+    assert df.columns == EXPECTED_SETTLEMENT_COLUMNS
