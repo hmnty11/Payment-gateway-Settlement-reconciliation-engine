@@ -258,3 +258,24 @@ def test_quarantine_invalid_settlements_rejects_invalid_or_mismatched_amounts(
 
     assert quarantine_df.count() == 1
     assert q_row["rejection_reason"] == expected
+
+
+@pytest.mark.parametrize(
+    "test_input,expected",
+    [
+        ("JPY", "INVALID_CURRENCY; INVALID_FX_RATE"),
+        (None, "INVALID_CURRENCY; INVALID_FX_RATE"),
+    ],
+)
+def test_quarantine_invalid_settlements_rejects_invalid_currency_and_fx_rate(
+    spark_session: SparkSession, test_input, expected
+):
+    row = [_make_valid_row(settlement_currency=test_input, applied_fx_rate=-12.223)]
+    df = _build_raw_settlement_df(spark_session, row)
+    df = cast_and_clean_settlements(df)
+    _, quarantine_df = quarantine_invalid_settlements(df)
+
+    q_row = quarantine_df.collect()[0]
+
+    assert quarantine_df.count() == 1
+    assert q_row["rejection_reason"] == expected
