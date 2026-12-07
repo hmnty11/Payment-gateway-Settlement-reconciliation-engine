@@ -11,6 +11,7 @@ from pyspark.sql.types import DateType, DecimalType, StringType, StructField, St
 from spark_jobs.bronze_to_silver_settlements import (
     cast_and_clean_settlements,
     quarantine_invalid_settlements,
+    deduplicate_settlements,
 )
 
 
@@ -310,3 +311,16 @@ def test_quarantine_invalid_settlements_combines_multiple_reasons_and_handles_no
     assert len(empty_valid_df.columns) == 10
     assert empty_quarantine_df.count() == 0
     assert len(empty_quarantine_df.columns) == 12
+
+
+def test_deduplicate_settlements_removes_exact_duplicate_settlement_id(
+    spark_session: SparkSession,
+):
+    rows = [_make_valid_row()]
+    rows.append(_make_valid_row())
+
+    df = _build_valid_settlement_df(spark_session, rows)
+    df = deduplicate_settlements(df)
+
+    assert len(df.columns) == 10
+    assert df.count() == 1
