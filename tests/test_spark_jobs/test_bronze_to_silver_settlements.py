@@ -324,3 +324,23 @@ def test_deduplicate_settlements_removes_exact_duplicate_settlement_id(
 
     assert len(df.columns) == 10
     assert df.count() == 1
+
+
+@pytest.mark.parametrize(
+    "test_input,expected",
+    [(date(2026, 12, 2), "set_523241"), (date(2026, 12, 12), "set_12341")],
+)
+def test_deduplicate_settlements_keeps_latest_settlement_per_transaction_id(
+    spark_session: SparkSession, test_input, expected
+):
+    rows = [
+        _make_valid_row(settlement_id="set_523241", settlement_date=date(2026, 12, 2))
+    ]
+    rows.append(_make_valid_row(settlement_id="set_12341", settlement_date=test_input))
+
+    df = _build_valid_settlement_df(spark_session, rows)
+    df = deduplicate_settlements(df)
+    df_row = df.collect()[0]
+
+    assert df.count() == 1
+    assert df_row["settlement_id"] == expected
