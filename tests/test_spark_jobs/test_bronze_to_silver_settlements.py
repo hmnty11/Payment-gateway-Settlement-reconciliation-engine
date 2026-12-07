@@ -270,12 +270,43 @@ def test_quarantine_invalid_settlements_rejects_invalid_or_mismatched_amounts(
 def test_quarantine_invalid_settlements_rejects_invalid_currency_and_fx_rate(
     spark_session: SparkSession, test_input, expected
 ):
-    row = [_make_valid_row(settlement_currency=test_input, applied_fx_rate=-12.223)]
-    df = _build_raw_settlement_df(spark_session, row)
-    df = cast_and_clean_settlements(df)
+    row = [
+        _make_valid_row(
+            settlement_currency=test_input, applied_fx_rate=Decimal("-12.2230")
+        )
+    ]
+    df = _build_valid_settlement_df(spark_session, row)
     _, quarantine_df = quarantine_invalid_settlements(df)
 
     q_row = quarantine_df.collect()[0]
 
     assert quarantine_df.count() == 1
     assert q_row["rejection_reason"] == expected
+
+
+def test_quarantine_invalid_settlements_combines_multiple_reasons_and_handles_no_corrupt_column(
+    spark_session: SparkSession,
+) -> None:
+
+    row = [_make_valid_row(settlement_id=None, settlement_currency="JPY")]
+    df = _build_valid_settlement_df(spark_session, row, include_corrupt_record=False)
+    valid_df, quarantine_df = quarantine_invalid_settlements(df)
+
+    assert valid_df.count() == 0
+    assert len(valid_df.columns) == 10
+    assert quarantine_df.count() == 1
+    assert len(quarantine_df.columns) == 12
+    assert (
+        quarantine_df.collect()[0]["rejection_reason"]
+        == "MISSING_SETTLEMENT_ID; INVALID_CURRENCY"
+    )
+
+    empty_df = _build_valid_settlement_df(
+        spark_session, [], include_corrupt_record=False
+    )
+    empty_valid_df, empty_quarantine_df = quarantine_invalid_settlements(empty_df)
+
+    assert empty_valid_df.count() == 0
+    assert len(empty_valid_df.columns) == 10
+    assert empty_quarantine_df.count() == 0
+    assert len(empty_quarantine_df.columns) == 12
