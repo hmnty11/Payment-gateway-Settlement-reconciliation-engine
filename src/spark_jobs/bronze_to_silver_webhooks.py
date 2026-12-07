@@ -289,8 +289,32 @@ def run_webhooks_bronze_to_silver(
     watermark_delay: str = "1 hour",
 ) -> None:
     """
-    working as an orchestrator on module and orchestrate  every transformation function and webhooks containment
-    using pyspark structure streaming with checkpointing and watermarking
+    Orchestrate Bronze-to-Silver webhook streaming pipeline with checkpointing.
+
+    Reads raw JSON webhook files as a Spark Structured Stream using
+    `BRONZE_WEBHOOK_SCHEMA`, flattens and casts columns, applies event-time
+    watermarking, routes invalid rows to `quarantine_path`, deduplicates valid
+    rows, and upserts them idempotently into the Silver Delta table at
+    `silver_path` using `trigger(availableNow=True)`.
+
+    Parameters
+    ----------
+    spark : SparkSession
+        Active Spark session configured with Delta Lake extensions.
+    bronze_path : str
+        Source directory path containing raw Bronze JSON webhook files.
+    silver_path : str
+        Destination path for the Silver Delta Lake table.
+    quarantine_path : str
+        Destination Delta Lake path for DLQ quarantined webhook records.
+    checkpoint_path : str
+        Structured Streaming checkpoint directory path for fault-tolerant state.
+    watermark_delay : str, default="1 hour"
+        Late-arrival tolerance window applied to the `timestamp` column.
+
+    Returns
+    -------
+    None
     """
     # stream read on json using schema
     raw_stream_df = spark.readStream.json(

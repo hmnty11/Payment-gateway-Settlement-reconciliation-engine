@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import pyspark.sql.functions as F
-from pyspark.sql import DataFrame
+from pyspark.sql import DataFrame, Window
 from pyspark.sql.types import (
     DateType,
     DecimalType,
@@ -30,6 +30,24 @@ BRONZE_SETTLEMENT_SCHEMA = StructType(
 
 
 def cast_and_clean_settlements(df: DataFrame) -> DataFrame:
+    """
+    Trim string fields and cast raw bank settlement columns to target Silver types.
+
+    Applies `try_cast` for date, decimal, and FX rate columns so malformed values
+    become `NULL` for downstream DLQ quarantine instead of failing the batch, while
+    normalizing `settlement_currency` and `bank_name` to uppercase. Preserves
+    `_corrupt_record` when present.
+
+    Parameters
+    ----------
+    df : DataFrame
+        Raw Bronze bank settlement DataFrame read from CSV.
+
+    Returns
+    -------
+    DataFrame
+        Cleaned DataFrame with standardized Silver settlement column types.
+    """
     selected_column = [
         F.trim(F.col("settlement_id")).cast(StringType()).alias("settlement_id"),
         F.trim(F.col("transaction_id")).cast(StringType()).alias("transaction_id"),
@@ -139,3 +157,38 @@ def quarantine_invalid_settlements(df: DataFrame) -> tuple[DataFrame, DataFrame]
     )
 
     return valid_df, quarantined_df
+
+
+def deduplicate_settlements(df: DataFrame) -> DataFrame:
+    """
+    Remove duplicate bank settlement rows and resolve latest state per transaction.
+
+    First drops exact duplicate records by `settlement_id`, then partitions by
+    `transaction_id` ordered by `settlement_date` descending and `settlement_id`
+    descending to retain only the most recent settlement per transaction.
+
+    Parameters
+    ----------
+    df : DataFrame
+        Validated Silver bank settlement DataFrame.
+
+    Returns
+    -------
+    DataFrame
+        Deduplicated DataFrame containing at most one latest settlement row per
+        `transaction_id` with helper ranking columns removed.
+    """
+
+    # drop exact duplicates
+    df = df.drop_duplicates(["settlement_id"])
+
+    # declare window spec
+    window_spec = Window.partitionBy("transaction_id").orderBy(
+        F.col("settlement_date").desc(), F.col("settlement_id").desc()
+    )
+
+    # add column for row number over window spec and drop after filtered
+    df = df.withColumn("rn", F.row_number().over(window_spec))
+    df = df.filter(df.rn == 1).drop("rn")
+
+    return df
