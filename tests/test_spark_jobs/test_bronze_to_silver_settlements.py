@@ -1,5 +1,5 @@
 from __future__ import annotations
-
+from pathlib import Path
 from datetime import date
 from decimal import Decimal
 from typing import Any
@@ -7,11 +7,12 @@ from typing import Any
 import pytest
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql.types import DateType, DecimalType, StringType, StructField, StructType
-
+from delta.tables import DeltaTable
 from spark_jobs.bronze_to_silver_settlements import (
     cast_and_clean_settlements,
-    quarantine_invalid_settlements,
     deduplicate_settlements,
+    quarantine_invalid_settlements,
+    upsert_settlements_to_silver_delta,
 )
 
 
@@ -355,3 +356,24 @@ def test_deduplicate_settlements_preserves_schema_and_empty_dataframe(
     assert df.count() == 0
     assert len(df.columns) == 10
     assert df.columns == EXPECTED_SETTLEMENT_COLUMNS
+
+
+def test_upsert_settlements_to_silver_delta_creates_initial_table(
+    spark_session: SparkSession, tmp_path: Path
+):
+    target_path = str(tmp_path / "silver_settlements")
+
+    row = [
+        _make_valid_row(settlement_id="set_001", transaction_id="trx_001"),
+        _make_valid_row(settlement_id="set_002", transaction_id="trx_002"),
+    ]
+    df = _build_valid_settlement_df(spark_session, row)
+
+    upsert_settlements_to_silver_delta(spark_session, df, target_path)
+
+    loaded_df = spark_session.read.format("delta").load(target_path)
+    loaded_row = loaded_df.collect()
+    assert DeltaTable.isDeltaTable(spark_session, target_path)
+    assert loaded_df.columns == EXPECTED_SETTLEMENT_COLUMNS
+    assert len(loaded_row) == 2
+    assert {row["transaction_id"] for row in loaded_row} == {"trx_001", "trx_002"}
