@@ -434,3 +434,13 @@ def test_upsert_settlements_to_silver_delta_is_idempotent(
     loaded_row = loaded_df.collect()
 
     assert len(loaded_row) == 1
+
+
+def test_upsert_settlements_to_silver_delta_ignores_empty_dataframe(
+    spark_session: SparkSession, tmp_path: Path
+):
+    target_path = str(tmp_path / "silver_settlemens")
+    df = _build_valid_settlement_df(spark_session, [])
+    upsert_settlements_to_silver_delta(spark_session, df, target_path)
+
+    assert not DeltaTable.isDeltaTable(spark_session, target_path)
