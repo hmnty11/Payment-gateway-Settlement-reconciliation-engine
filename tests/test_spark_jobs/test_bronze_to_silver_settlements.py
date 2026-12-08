@@ -537,3 +537,45 @@ def test_run_settlements_bronze_to_silver_incremental_checkpointing_across_batch
         ("trx_001", date(2026, 12, 3)),
         ("trx_002", date(2026, 12, 7)),
     }
+
+
+def test_run_settlements_bronze_to_silver_routes_corrupt_csv_to_quarantine(
+    spark_session: SparkSession, tmp_path: Path
+):
+    bronze_dir = Path(tmp_path / "bronze")
+    os.mkdir(bronze_dir)
+    silver_dir = str(tmp_path / "silver")
+    quarantine_dir = str(tmp_path / "quarantine")
+    checkpoint_dir = str(tmp_path / "checkpoint")
+
+    # corrupt row
+    header = ",".join(EXPECTED_SETTLEMENT_COLUMNS)
+    corrupt_line = "set_999,trx_999,2026-12-08"
+    (bronze_dir / "corrupt.csv").write_text(
+        f"{header}\n{corrupt_line}\n", encoding="utf-8"
+    )
+
+    # valid row
+    row = [_make_raw_settlement_row()]
+
+    with open(
+        bronze_dir / "settlements_day2.csv", "w", newline="", encoding="utf-8"
+    ) as f:
+        writer = csv.DictWriter(f, EXPECTED_SETTLEMENT_COLUMNS)
+        writer.writeheader()
+        writer.writerows(row)
+
+    run_settlements_bronze_to_silver(
+        spark_session, str(bronze_dir), silver_dir, quarantine_dir, checkpoint_dir
+    )
+    silver_df = spark_session.read.format("delta").load(silver_dir)
+    quarantine_df = spark_session.read.format("delta").load(quarantine_dir)
+
+    s_row = silver_df.collect()
+    q_row = quarantine_df.collect()
+
+    assert len(s_row) == 1
+    assert len(q_row) == 1
+    assert s_row[0]["transaction_id"] == "trx_001"
+    assert q_row[0]["_corrupt_record"] == "set_999,trx_999,2026-12-08"
+    assert "MALFORMED_CSV" in q_row[0]["rejection_reason"]
