@@ -210,3 +210,42 @@ def upsert_settlements_to_silver_delta(
         ).whenMatchedUpdateAll(
             condition="source.settlement_date>=target.settlement_date"
         ).whenNotMatchedInsertAll().execute()
+
+
+def run_settlements_bronze_to_silver(
+    spark: SparkSession,
+    bronze_path: str,
+    silver_path: str,
+    quarantine_path: str,
+    checkpoint_path: str,
+) -> None:
+
+    # read stream in bronze path
+    raw_stream_df = spark.readStream.csv(
+        bronze_path,
+        BRONZE_SETTLEMENT_SCHEMA,
+        header=True,
+        mode="PERMISSIVE",
+        columnNameOfCorruptRecord="_corrupt_record",
+    )
+
+    # transformation and standarization
+    def _process_batch(batch_df: DataFrame, batch_id: int):
+        clean_df = cast_and_clean_settlements(batch_df)  # cast and clean data
+        valid_df, quarantine_df = quarantine_invalid_settlements(clean_df)
+
+        if not quarantine_df.isEmpty():
+            quarantine_df.write.format("delta").mode("append").save(
+                quarantine_path
+            )  # insert quarantine df into delta quarantine table
+
+        # deduplicate
+        dedup_df = deduplicate_settlements(valid_df)
+
+        # upsert and write into delta tables
+        upsert_settlements_to_silver_delta(spark, dedup_df, silver_path)
+
+    # run write stream
+    raw_stream_df.writeStream.foreachBatch(_process_batch).option(
+        "checkpointLocation", checkpoint_path
+    ).trigger(availableNow=True).start().awaitTermination()
