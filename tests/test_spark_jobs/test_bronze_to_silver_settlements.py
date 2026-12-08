@@ -1,13 +1,15 @@
 from __future__ import annotations
-from pathlib import Path
+
 from datetime import date
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 import pytest
+from delta.tables import DeltaTable
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql.types import DateType, DecimalType, StringType, StructField, StructType
-from delta.tables import DeltaTable
+
 from spark_jobs.bronze_to_silver_settlements import (
     cast_and_clean_settlements,
     deduplicate_settlements,
@@ -377,3 +379,43 @@ def test_upsert_settlements_to_silver_delta_creates_initial_table(
     assert loaded_df.columns == EXPECTED_SETTLEMENT_COLUMNS
     assert len(loaded_row) == 2
     assert {row["transaction_id"] for row in loaded_row} == {"trx_001", "trx_002"}
+
+
+def test_upsert_settlements_to_silver_delta_updates_newer_and_ignores_stale(
+    spark_session: SparkSession, tmp_path: Path
+):
+    target_path = str(tmp_path / "silver_settlements")
+
+    df = _build_valid_settlement_df(
+        spark_session,
+        [_make_valid_row(transaction_id="trx_001", settlement_date=date(2026, 12, 5))],
+    )
+    upsert_settlements_to_silver_delta(spark_session, df, target_path)
+
+    df = _build_valid_settlement_df(
+        spark_session,
+        [_make_valid_row(transaction_id="trx_001", settlement_date=date(2026, 12, 7))],
+    )
+    upsert_settlements_to_silver_delta(spark_session, df, target_path)
+
+    df = _build_valid_settlement_df(
+        spark_session,
+        [
+            _make_valid_row(
+                transaction_id="trx_001", settlement_date=date(2026, 12, 3)
+            ),
+            _make_valid_row(
+                transaction_id="trx_002", settlement_date=date(2026, 12, 3)
+            ),
+        ],
+    )
+    upsert_settlements_to_silver_delta(spark_session, df, target_path)
+
+    loaded_df = spark_session.read.format("delta").load(target_path)
+    loaded_row = loaded_df.collect()
+
+    assert len(loaded_row) == 2
+    assert {(row["transaction_id"], row["settlement_date"]) for row in loaded_row} == {
+        ("trx_001", date(2026, 12, 7)),
+        ("trx_002", date(2026, 12, 3)),
+    }
