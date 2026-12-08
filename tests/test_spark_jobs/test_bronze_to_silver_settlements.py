@@ -486,3 +486,54 @@ def test_run_settlements_bronze_to_silver_separates_valid_and_quarantine(
     assert "rejection_reason" in quarantine_df.columns
     assert q_row[0]["transaction_id"] == "trx_002"
     assert q_row[0]["rejection_reason"] == "NET_AMOUNT_MISMATCH"
+
+
+def test_run_settlements_bronze_to_silver_incremental_checkpointing_across_batches(
+    spark_session: SparkSession, tmp_path: Path
+):
+    bronze_dir = Path(tmp_path / "bronze")
+    os.mkdir(bronze_dir)
+    silver_dir = str(tmp_path / "silver")
+    quarantine_dir = str(tmp_path / "quarantine")
+    checkpoint_dir = str(tmp_path / "checkpoint")
+
+    batch_1 = [
+        _make_raw_settlement_row(
+            transaction_id="trx_001", settlement_date=date(2026, 12, 3)
+        )
+    ]
+    with open(
+        bronze_dir / "settlements_day1.csv", "w", newline="", encoding="utf-8"
+    ) as f:
+        writer = csv.DictWriter(f, EXPECTED_SETTLEMENT_COLUMNS)
+        writer.writeheader()
+        writer.writerows(batch_1)
+
+    run_settlements_bronze_to_silver(
+        spark_session, str(bronze_dir), silver_dir, quarantine_dir, checkpoint_dir
+    )
+
+    batch_2 = [
+        _make_raw_settlement_row(
+            transaction_id="trx_002", settlement_date=date(2026, 12, 7)
+        )
+    ]
+
+    with open(
+        bronze_dir / "settlements_day2.csv", "w", newline="", encoding="utf-8"
+    ) as f:
+        writer = csv.DictWriter(f, EXPECTED_SETTLEMENT_COLUMNS)
+        writer.writeheader()
+        writer.writerows(batch_2)
+
+    run_settlements_bronze_to_silver(
+        spark_session, str(bronze_dir), silver_dir, quarantine_dir, checkpoint_dir
+    )
+    silver_df = spark_session.read.format("delta").load(silver_dir)
+    s_row = silver_df.collect()
+
+    assert len(s_row) == 2
+    assert {(row["transaction_id"], row["settlement_date"]) for row in s_row} == {
+        ("trx_001", date(2026, 12, 3)),
+        ("trx_002", date(2026, 12, 7)),
+    }
