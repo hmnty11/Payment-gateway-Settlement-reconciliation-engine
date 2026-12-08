@@ -419,3 +419,18 @@ def test_upsert_settlements_to_silver_delta_updates_newer_and_ignores_stale(
         ("trx_001", date(2026, 12, 7)),
         ("trx_002", date(2026, 12, 3)),
     }
+
+
+def test_upsert_settlements_to_silver_delta_is_idempotent(
+    spark_session: SparkSession, tmp_path: Path
+):
+    target_path = str(tmp_path / "silver_settlemens")
+    row = [_make_valid_row()]
+    df = _build_valid_settlement_df(spark_session, row)
+
+    upsert_settlements_to_silver_delta(spark_session, df, target_path)
+    upsert_settlements_to_silver_delta(spark_session, df, target_path)
+    loaded_df = spark_session.read.format("delta").load(target_path)
+    loaded_row = loaded_df.collect()
+
+    assert len(loaded_row) == 1
