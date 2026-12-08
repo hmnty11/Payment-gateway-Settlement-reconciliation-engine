@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import csv
+import os
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -14,6 +16,7 @@ from spark_jobs.bronze_to_silver_settlements import (
     cast_and_clean_settlements,
     deduplicate_settlements,
     quarantine_invalid_settlements,
+    run_settlements_bronze_to_silver,
     upsert_settlements_to_silver_delta,
 )
 
@@ -24,7 +27,7 @@ def _make_raw_settlement_row(**overrides: Any) -> dict[str, Any]:
         "transaction_id": "trx_001",
         "transaction_date": "2026-12-01",
         "settlement_date": "2026-12-05",
-        "gross_amount": "2500000.00",
+        "gross_amount": "250000.00",
         "fee_amount": "10000.00",
         "net_settled_amount": "240000.00",
         "settlement_currency": "IDR",
@@ -444,3 +447,42 @@ def test_upsert_settlements_to_silver_delta_ignores_empty_dataframe(
     upsert_settlements_to_silver_delta(spark_session, df, target_path)
 
     assert not DeltaTable.isDeltaTable(spark_session, target_path)
+
+
+def test_run_settlements_bronze_to_silver_separates_valid_and_quarantine(
+    spark_session: SparkSession, tmp_path: Path
+):
+    bronze_dir = Path(tmp_path / "bronze")
+    os.mkdir(bronze_dir)
+    silver_dir = str(tmp_path / "silver")
+    quarantine_dir = str(tmp_path / "quarantine")
+    checkpoint_dir = str(tmp_path / "checkpoint")
+
+    rows = [
+        _make_raw_settlement_row(transaction_id="trx_001"),
+        _make_raw_settlement_row(transaction_id="trx_001"),
+        _make_raw_settlement_row(transaction_id="trx_002", gross_amount="260000.68"),
+    ]
+
+    with open(bronze_dir / "settlements.csv", "w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, EXPECTED_SETTLEMENT_COLUMNS)
+        writer.writeheader()
+        writer.writerows(rows)
+
+    run_settlements_bronze_to_silver(
+        spark_session, str(bronze_dir), silver_dir, quarantine_dir, checkpoint_dir
+    )
+
+    silver_df = spark_session.read.format("delta").load(silver_dir)
+    quarantine_df = spark_session.read.format("delta").load(quarantine_dir)
+    s_row = silver_df.collect()
+    q_row = quarantine_df.collect()
+
+    assert len(s_row) == 1  # check how many row
+    assert len(silver_df.columns) == 10
+    assert s_row[0]["transaction_id"] == "trx_001"
+
+    assert len(quarantine_df.columns) == 13
+    assert "rejection_reason" in quarantine_df.columns
+    assert q_row[0]["transaction_id"] == "trx_002"
+    assert q_row[0]["rejection_reason"] == "NET_AMOUNT_MISMATCH"
