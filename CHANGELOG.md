@@ -2,6 +2,65 @@
 
 <!-- version list -->
 
+## v1.14.0 (2026-12-08)
+
+### Chores
+
+- Uv.lock sync in to version 1.13.0
+  ([`0fbb9f8`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/0fbb9f83f15e18777e7dbbb117802f9457a6300d))
+
+- **silver**: Reafctoring and add condition if quarantine is empty
+  ([`d549753`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/d549753bdfd65109d35d84d1d764586288e96ae6))
+
+### Documentation
+
+- **silver**: Add docstring numpy cnvention
+  ([`7c90c4e`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/7c90c4e7704ca048a2a907d6a65c0f80574a249b))
+
+### Features
+
+- **silver**: Orchestrator function to process bronze into silver
+  ([`8bb328b`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/8bb328befb0fdc6a9133ef61304ad04960517710))
+
+### Testing
+
+- **silver**: Data uploaded is idempotent
+  ([`f8d2470`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/f8d2470ac9502c03bde6a58284a89167cb57c80d))
+
+- **silver**: Keep latest settlement per transaction id
+  ([`cf2ad4c`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/cf2ad4cfcb833310b2c012d45ab5b33d3f8aa750))
+
+- **silver**: Preserves schema and empty df for settlements
+  ([`86142da`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/86142da52a8e1cd357ecb2fb7fcdf9de3012d0a6))
+
+- **silver**: Reject invalid currency and fx_rates
+  ([`ec01b5a`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/ec01b5ada7e726695e651789c4cad0c7c07d575f))
+
+- **silver**: Reject multiple reason and empty df
+  ([`70e58b4`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/70e58b430b80a211b40d94e8f7018096260f04b9))
+
+- **silver**: Removes exact duplicates in settlements
+  ([`4297bbf`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/4297bbf1398789ca12baf247cf1079e3de080bf5))
+
+- **silver**: Run settlement can routes corrupt csv to quarantine
+  ([`a17eb61`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/a17eb615017c8872cea662156379a59597434efe))
+
+- **silver**: Run settlements can separate valid and quarantine
+  ([`dcd3233`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/dcd3233232b4e7577c25bb306038975565cbe5ee))
+
+- **silver**: Settlement delta creates initial table
+  ([`d1d7f75`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/d1d7f75ed1ffed7eade543c97afe65a75ac72bd1))
+
+- **silver**: Settlement delta updates newer and ignore stale ( outdated)
+  ([`e1b808f`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/e1b808f6f9411efc82b8a4d5134c50ab517c2dce))
+
+- **silver**: Settlements ilver delta iignores empty df
+  ([`405f004`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/405f004925660f342fa387aa2eb8db028e9a22bb))
+
+- **silver**: Settlements rejects invalid amoutn and mismatch amount
+  ([`3aa38ae`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/3aa38ae52ca93382b5baa43628a28893812cba73))
+
+
 ## v1.13.0 (2026-12-05)
 
 ### Bug Fixes
