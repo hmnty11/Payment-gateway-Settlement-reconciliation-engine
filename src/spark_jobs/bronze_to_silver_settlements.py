@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import pyspark.sql.functions as F
-from pyspark.sql import DataFrame, Window
+from delta.tables import DeltaTable
+from pyspark.sql import DataFrame, SparkSession, Window
 from pyspark.sql.types import (
     DateType,
     DecimalType,
@@ -192,3 +193,20 @@ def deduplicate_settlements(df: DataFrame) -> DataFrame:
     df = df.filter(df.rn == 1).drop("rn")
 
     return df
+
+
+def upsert_settlements_to_silver_delta(
+    spark_session: SparkSession, df: DataFrame, target_path: str
+) -> None:
+    if df.isEmpty():
+        return
+
+    if not DeltaTable.isDeltaTable(spark_session, target_path):
+        df.write.format("delta").mode("overwrite").save(target_path)
+
+    else:
+        DeltaTable.forPath(spark_session, target_path).alias("target").merge(
+            df.alias("source"), "target.transaction_id = source.transaction_id"
+        ).whenMatchedUpdateAll(
+            condition="source.settlement_date>=target.settlement_date"
+        ).whenNotMatchedInsertAll().execute()
