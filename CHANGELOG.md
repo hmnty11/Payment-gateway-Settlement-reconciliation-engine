@@ -2,6 +2,24 @@
 
 <!-- version list -->
 
+## v1.15.0 (2026-12-09)
+
+### Chores
+
+- Sync in uv.lock into 1.14.0 and restructuting folders
+  ([`bbef58d`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/bbef58d141543f8b6e0c8e37c9ce5b8953f3af2c))
+
+### Features
+
+- **config**: Add quarantine and checkpoint storage paths
+  ([`476f1d8`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/476f1d8336e911f04549f0d3dce22fe5d3eaf913))
+
+### Testing
+
+- **config**: Cover quarantine, checkpoint, and module reload scenarios
+  ([`a439c7a`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/a439c7a0202cd77db609cde3d4f70367b23db1ac))
+
+
 ## v1.14.0 (2026-12-08)
 
 ### Chores
