@@ -94,7 +94,8 @@ def resolve_storage_paths(
             "webhooks": f"{base_path}/webhooks",
             "settlements": f"{base_path}/settlements",
             "fx_rates": f"{base_path}/fx_rates",
-            "silver": f"{base_path.removesuffix('/bronze')}/silver",
+            "silver_webhooks": f"{base_path.removesuffix('/bronze')}/silver/webhooks",
+            "silver_settlements": f"{base_path.removesuffix('/bronze')}/silver/settlements",
             "quarantine_webhooks": f"{base_path.removesuffix('/bronze')}/silver/quarantine_webhooks",
             "quarantine_settlements": f"{base_path.removesuffix('/bronze')}/silver/quarantine_settlements",
             "checkpoints_webhooks": f"{base_path.removesuffix('/bronze')}/checkpoints/webhooks",
@@ -120,6 +121,8 @@ BRONZE_SETTLEMENTS_PATH: str = STORAGE_PATHS.get("settlements", "")
 BRONZE_FX_RATES_PATH: str = STORAGE_PATHS.get("fx_rates", "")
 
 SILVER_PATH: str = STORAGE_PATHS.get("silver", "")
+SILVER_WEBHOOKS: str = STORAGE_PATHS.get("silver_webhooks", "")
+SILVER_SETTLEMENTS: str = STORAGE_PATHS.get("silver_settlements", "")
 QUARANTINE_WEBHOOKS: str = STORAGE_PATHS.get("quarantine_webhooks", "")
 QUARANTINE_SETTLEMENTS: str = STORAGE_PATHS.get("quarantine_settlements", "")
 CHECKPOINTS_WEBHOOKS: str = STORAGE_PATHS.get("checkpoints_webhooks", "")
