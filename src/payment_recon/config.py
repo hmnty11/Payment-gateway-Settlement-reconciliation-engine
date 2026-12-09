@@ -6,12 +6,17 @@ from dotenv import load_dotenv
 load_dotenv()
 
 
+def _get_env(key: str, default: str = "") -> str:
+    """Return stripped environment variable value, or `default` when unset or blank."""
+    return os.getenv(key, "").strip() or default
+
+
 def detect_environment(env_source: Mapping[str, str] | None = None) -> str:
     """
     Detect whether the runtime environment is 'local' or 'databricks'.
 
-    Checks ENV_MODE first, falls back to DATABRICKS_RUNTIME_VERSION,
-    and defaults to 'local'.
+    Checks ENV_MODE first (ignoring blank values), falls back to
+    DATABRICKS_RUNTIME_VERSION, and defaults to 'local'.
 
     Parameters
     ----------
@@ -26,29 +31,27 @@ def detect_environment(env_source: Mapping[str, str] | None = None) -> str:
     source = env_source if env_source is not None else os.environ
     raw_mode = source.get("ENV_MODE")
 
-    if raw_mode is not None:
-        raw_mode = raw_mode.strip().lower()
-        return raw_mode
+    if raw_mode and raw_mode.strip():
+        return raw_mode.strip().lower()
 
-    elif "DATABRICKS_RUNTIME_VERSION" in source:
+    if "DATABRICKS_RUNTIME_VERSION" in source:
         return "databricks"
 
-    else:
-        return "local"
+    return "local"
 
 
-DATABRICKS_VOLUME_BASE_PATH: str = os.getenv(
+DATABRICKS_VOLUME_BASE_PATH: str = _get_env(
     "DATABRICKS_VOLUME_BASE_PATH", "/Volumes/workspace/payment_recon/bronze"
-)
+).rstrip("/")
 
 
 def resolve_storage_paths(
     mode: str,
     bucket_name: str = "payment-recon",
-    volume_base_path: str = DATABRICKS_VOLUME_BASE_PATH,
+    volume_base_path: str | None = None,
 ) -> dict[str, str]:
     """
-    Resolve storage paths for Bronze and Silver layers based on runtime mode.
+    Resolve storage paths for Bronze, Silver, Quarantine, and Checkpoint layers.
 
     Parameters
     ----------
@@ -56,19 +59,23 @@ def resolve_storage_paths(
         Target runtime mode ('local' or 'databricks').
     bucket_name : str, default="payment-recon"
         Target MinIO bucket name for local S3A URIs.
-    volume_base_path : str, default=DATABRICKS_VOLUME_BASE_PATH
-        Base Unity Catalog Volume path for Databricks runtime mode.
+    volume_base_path : str | None, default=None
+        Base Unity Catalog Volume path for Databricks runtime mode. Defaults to
+        `DATABRICKS_VOLUME_BASE_PATH` at call time.
 
     Returns
     -------
     dict[str, str]
-        Mapping of layer names ('webhooks', 'settlements', 'fx_rates', 'silver')
-        to resolved URIs.
+        Mapping of layer names (`webhooks`, `settlements`, `fx_rates`,
+        `silver_webhooks`, `silver_settlements`, `quarantine_webhooks`,
+        `quarantine_settlements`, `checkpoints_webhooks`,
+        `checkpoints_settlements`) to resolved URIs.
 
     Raises
     ------
     ValueError
-        If `mode` is not 'local' or 'databricks'.
+        If `mode` is not 'local' or 'databricks', or if the resolved
+        `bucket_name` / `volume_base_path` is empty.
     """
     normalized_mode = mode.strip().lower()
 
@@ -76,12 +83,16 @@ def resolve_storage_paths(
         raise ValueError("mode inputted not supported, use 'local' or 'databricks'")
 
     if normalized_mode == "local":
-        base_path = f"s3a://{bucket_name}"
+        normalized_bucket = bucket_name.strip().strip("/")
+        if not normalized_bucket:
+            raise ValueError("bucket_name cannot be empty")
+        base_path = f"s3a://{normalized_bucket}"
         storage_paths = {
             "webhooks": f"{base_path}/bronze/webhooks",
             "settlements": f"{base_path}/bronze/settlements",
             "fx_rates": f"{base_path}/bronze/fx_rates",
-            "silver": f"{base_path}/silver",
+            "silver_webhooks": f"{base_path}/silver/webhooks",
+            "silver_settlements": f"{base_path}/silver/settlements",
             "quarantine_webhooks": f"{base_path}/silver/quarantine_webhooks",
             "quarantine_settlements": f"{base_path}/silver/quarantine_settlements",
             "checkpoints_webhooks": f"{base_path}/checkpoints/webhooks",
@@ -89,38 +100,47 @@ def resolve_storage_paths(
         }
 
     elif normalized_mode == "databricks":
-        base_path = volume_base_path.rstrip("/")
+        raw_volume = (
+            DATABRICKS_VOLUME_BASE_PATH
+            if volume_base_path is None
+            else volume_base_path
+        )
+        base_path = raw_volume.strip().rstrip("/")
+        if not base_path:
+            raise ValueError("volume_base_path cannot be empty")
+        root_path = base_path.removesuffix("/bronze")
         storage_paths = {
             "webhooks": f"{base_path}/webhooks",
             "settlements": f"{base_path}/settlements",
             "fx_rates": f"{base_path}/fx_rates",
-            "silver_webhooks": f"{base_path.removesuffix('/bronze')}/silver/webhooks",
-            "silver_settlements": f"{base_path.removesuffix('/bronze')}/silver/settlements",
-            "quarantine_webhooks": f"{base_path.removesuffix('/bronze')}/silver/quarantine_webhooks",
-            "quarantine_settlements": f"{base_path.removesuffix('/bronze')}/silver/quarantine_settlements",
-            "checkpoints_webhooks": f"{base_path.removesuffix('/bronze')}/checkpoints/webhooks",
-            "checkpoints_settlements": f"{base_path.removesuffix('/bronze')}/checkpoints/settlements",
+            "silver_webhooks": f"{root_path}/silver/webhooks",
+            "silver_settlements": f"{root_path}/silver/settlements",
+            "quarantine_webhooks": f"{root_path}/silver/quarantine_webhooks",
+            "quarantine_settlements": f"{root_path}/silver/quarantine_settlements",
+            "checkpoints_webhooks": f"{root_path}/checkpoints/webhooks",
+            "checkpoints_settlements": f"{root_path}/checkpoints/settlements",
         }
 
     return storage_paths
 
 
 ENV_MODE: str = detect_environment()
-DATABRICKS_HOST: str = os.getenv("DATABRICKS_HOST", "")
-DATABRICKS_TOKEN: str = os.getenv("DATABRICKS_TOKEN", "")
+DATABRICKS_HOST: str = _get_env("DATABRICKS_HOST")
+DATABRICKS_TOKEN: str = _get_env("DATABRICKS_TOKEN")
 
-MINIO_ENDPOINT: str = os.getenv("MINIO_ENDPOINT", "http://localhost:9000")
-MINIO_ACCESS_KEY: str = os.getenv("MINIO_ROOT_USER", "")
-MINIO_SECRET_KEY: str = os.getenv("MINIO_ROOT_PASSWORD", "")
-STORAGE_BUCKET_NAME: str = os.getenv("STORAGE_BUCKET_NAME", "payment-recon")
+MINIO_ENDPOINT: str = _get_env("MINIO_ENDPOINT", "http://localhost:9000")
+MINIO_ACCESS_KEY: str = _get_env("MINIO_ROOT_USER")
+MINIO_SECRET_KEY: str = _get_env("MINIO_ROOT_PASSWORD")
+STORAGE_BUCKET_NAME: str = _get_env("STORAGE_BUCKET_NAME", "payment-recon")
 
-STORAGE_PATHS: dict[str, str] = resolve_storage_paths(ENV_MODE, STORAGE_BUCKET_NAME)
+STORAGE_PATHS: dict[str, str] = resolve_storage_paths(
+    ENV_MODE, STORAGE_BUCKET_NAME, DATABRICKS_VOLUME_BASE_PATH
+)
 
 BRONZE_WEBHOOKS_PATH: str = STORAGE_PATHS.get("webhooks", "")
 BRONZE_SETTLEMENTS_PATH: str = STORAGE_PATHS.get("settlements", "")
 BRONZE_FX_RATES_PATH: str = STORAGE_PATHS.get("fx_rates", "")
 
-SILVER_PATH: str = STORAGE_PATHS.get("silver", "")
 SILVER_WEBHOOKS: str = STORAGE_PATHS.get("silver_webhooks", "")
 SILVER_SETTLEMENTS: str = STORAGE_PATHS.get("silver_settlements", "")
 QUARANTINE_WEBHOOKS: str = STORAGE_PATHS.get("quarantine_webhooks", "")
