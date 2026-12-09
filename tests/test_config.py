@@ -12,10 +12,35 @@ from payment_recon.config import (
     QUARANTINE_SETTLEMENTS,
     QUARANTINE_WEBHOOKS,
     SILVER_PATH,
+    SILVER_SETTLEMENTS,
+    SILVER_WEBHOOKS,
     STORAGE_PATHS,
     detect_environment,
     resolve_storage_paths,
 )
+
+LOCAL_PATH_KEYS = {
+    "webhooks",
+    "settlements",
+    "fx_rates",
+    "silver",
+    "quarantine_webhooks",
+    "quarantine_settlements",
+    "checkpoints_webhooks",
+    "checkpoints_settlements",
+}
+
+DATABRICKS_PATH_KEYS = {
+    "webhooks",
+    "settlements",
+    "fx_rates",
+    "silver_webhooks",
+    "silver_settlements",
+    "quarantine_webhooks",
+    "quarantine_settlements",
+    "checkpoints_webhooks",
+    "checkpoints_settlements",
+}
 
 
 def test_detect_environment_local(monkeypatch):
@@ -50,6 +75,7 @@ def test_detect_environment_fallback_databricks(monkeypatch):
         ("LoCAl  ", "local"),
         ("  DaTaBrIcKs\t", "databricks"),
         ("", ""),
+        ("   ", ""),
     ],
 )
 def test_detect_environment_handles_whitespace_and_casing(
@@ -98,7 +124,8 @@ def test_resolve_storage_paths_databricks():
         "webhooks": "/Volumes/workspace/payment_recon/bronze/webhooks",
         "settlements": "/Volumes/workspace/payment_recon/bronze/settlements",
         "fx_rates": "/Volumes/workspace/payment_recon/bronze/fx_rates",
-        "silver": "/Volumes/workspace/payment_recon/silver",
+        "silver_webhooks": "/Volumes/workspace/payment_recon/silver/webhooks",
+        "silver_settlements": "/Volumes/workspace/payment_recon/silver/settlements",
         "quarantine_webhooks": "/Volumes/workspace/payment_recon/silver/quarantine_webhooks",
         "quarantine_settlements": "/Volumes/workspace/payment_recon/silver/quarantine_settlements",
         "checkpoints_webhooks": "/Volumes/workspace/payment_recon/checkpoints/webhooks",
@@ -147,7 +174,8 @@ def test_resolve_storage_paths_databricks_custom_volume_path(
         "webhooks": f"{expected_bronze}/webhooks",
         "settlements": f"{expected_bronze}/settlements",
         "fx_rates": f"{expected_bronze}/fx_rates",
-        "silver": f"{expected_root}/silver",
+        "silver_webhooks": f"{expected_root}/silver/webhooks",
+        "silver_settlements": f"{expected_root}/silver/settlements",
         "quarantine_webhooks": f"{expected_root}/silver/quarantine_webhooks",
         "quarantine_settlements": f"{expected_root}/silver/quarantine_settlements",
         "checkpoints_webhooks": f"{expected_root}/checkpoints/webhooks",
@@ -155,20 +183,17 @@ def test_resolve_storage_paths_databricks_custom_volume_path(
     }
 
 
-@pytest.mark.parametrize("mode", ["  LOCAL  ", "\tDaTaBrIcKs "])
-def test_resolve_storage_paths_normalizes_mode(mode: str):
+@pytest.mark.parametrize(
+    "mode,expected_keys",
+    [
+        ("  LOCAL  ", LOCAL_PATH_KEYS),
+        ("\tDaTaBrIcKs ", DATABRICKS_PATH_KEYS),
+    ],
+)
+def test_resolve_storage_paths_normalizes_mode(mode: str, expected_keys: set[str]):
     storage_paths = resolve_storage_paths(mode=mode)
 
-    assert set(storage_paths.keys()) == {
-        "webhooks",
-        "settlements",
-        "fx_rates",
-        "silver",
-        "quarantine_webhooks",
-        "quarantine_settlements",
-        "checkpoints_webhooks",
-        "checkpoints_settlements",
-    }
+    assert set(storage_paths.keys()) == expected_keys
 
 
 @pytest.mark.parametrize("invalid_mode", ["aws", "", "   ", "prod"])
@@ -181,7 +206,9 @@ def test_module_level_path_constants_match_storage_paths():
     assert BRONZE_WEBHOOKS_PATH == STORAGE_PATHS["webhooks"]
     assert BRONZE_SETTLEMENTS_PATH == STORAGE_PATHS["settlements"]
     assert BRONZE_FX_RATES_PATH == STORAGE_PATHS["fx_rates"]
-    assert SILVER_PATH == STORAGE_PATHS["silver"]
+    assert SILVER_PATH == STORAGE_PATHS.get("silver", "")
+    assert SILVER_WEBHOOKS == STORAGE_PATHS.get("silver_webhooks", "")
+    assert SILVER_SETTLEMENTS == STORAGE_PATHS.get("silver_settlements", "")
     assert QUARANTINE_WEBHOOKS == STORAGE_PATHS["quarantine_webhooks"]
     assert QUARANTINE_SETTLEMENTS == STORAGE_PATHS["quarantine_settlements"]
     assert CHECKPOINTS_WEBHOOKS == STORAGE_PATHS["checkpoints_webhooks"]
@@ -193,13 +220,29 @@ def test_config_reload_resolves_databricks_and_local_module_constants(monkeypatc
         with monkeypatch.context() as mp:
             mp.setenv("ENV_MODE", "databricks")
             mp.setenv("DATABRICKS_VOLUME_BASE_PATH", "/Volumes/test/recon/bronze")
+            mp.setenv("DATABRICKS_HOST", "https://adb-test.cloud.databricks.com")
+            mp.setenv("DATABRICKS_TOKEN", "dapi_test_token")
             reloaded = importlib.reload(config)
 
             assert reloaded.ENV_MODE == "databricks"
+            assert reloaded.DATABRICKS_VOLUME_BASE_PATH == "/Volumes/test/recon/bronze"
+            assert reloaded.DATABRICKS_HOST == "https://adb-test.cloud.databricks.com"
+            assert reloaded.DATABRICKS_TOKEN == "dapi_test_token"
             assert (
                 reloaded.BRONZE_WEBHOOKS_PATH == "/Volumes/test/recon/bronze/webhooks"
             )
-            assert reloaded.SILVER_PATH == "/Volumes/test/recon/silver"
+            assert (
+                reloaded.BRONZE_SETTLEMENTS_PATH
+                == "/Volumes/test/recon/bronze/settlements"
+            )
+            assert (
+                reloaded.BRONZE_FX_RATES_PATH == "/Volumes/test/recon/bronze/fx_rates"
+            )
+            assert reloaded.SILVER_PATH == ""
+            assert reloaded.SILVER_WEBHOOKS == "/Volumes/test/recon/silver/webhooks"
+            assert (
+                reloaded.SILVER_SETTLEMENTS == "/Volumes/test/recon/silver/settlements"
+            )
             assert (
                 reloaded.QUARANTINE_WEBHOOKS
                 == "/Volumes/test/recon/silver/quarantine_webhooks"
@@ -220,13 +263,35 @@ def test_config_reload_resolves_databricks_and_local_module_constants(monkeypatc
         with monkeypatch.context() as mp:
             mp.setenv("ENV_MODE", "local")
             mp.setenv("STORAGE_BUCKET_NAME", "env-bucket")
+            mp.setenv("MINIO_ENDPOINT", "http://minio.local:9000")
+            mp.setenv("MINIO_ROOT_USER", "minio_user")
+            mp.setenv("MINIO_ROOT_PASSWORD", "minio_pass")
             reloaded = importlib.reload(config)
 
             assert reloaded.ENV_MODE == "local"
+            assert reloaded.STORAGE_BUCKET_NAME == "env-bucket"
+            assert reloaded.MINIO_ENDPOINT == "http://minio.local:9000"
+            assert reloaded.MINIO_ACCESS_KEY == "minio_user"
+            assert reloaded.MINIO_SECRET_KEY == "minio_pass"
             assert reloaded.BRONZE_WEBHOOKS_PATH == "s3a://env-bucket/bronze/webhooks"
+            assert (
+                reloaded.BRONZE_SETTLEMENTS_PATH
+                == "s3a://env-bucket/bronze/settlements"
+            )
+            assert reloaded.BRONZE_FX_RATES_PATH == "s3a://env-bucket/bronze/fx_rates"
+            assert reloaded.SILVER_PATH == "s3a://env-bucket/silver"
+            assert reloaded.SILVER_WEBHOOKS == ""
+            assert reloaded.SILVER_SETTLEMENTS == ""
+            assert (
+                reloaded.QUARANTINE_WEBHOOKS
+                == "s3a://env-bucket/silver/quarantine_webhooks"
+            )
             assert (
                 reloaded.QUARANTINE_SETTLEMENTS
                 == "s3a://env-bucket/silver/quarantine_settlements"
+            )
+            assert (
+                reloaded.CHECKPOINTS_WEBHOOKS == "s3a://env-bucket/checkpoints/webhooks"
             )
             assert (
                 reloaded.CHECKPOINTS_SETTLEMENTS
