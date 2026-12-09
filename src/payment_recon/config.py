@@ -82,6 +82,10 @@ def resolve_storage_paths(
             "settlements": f"{base_path}/bronze/settlements",
             "fx_rates": f"{base_path}/bronze/fx_rates",
             "silver": f"{base_path}/silver",
+            "quarantine_webhooks": f"{base_path}/silver/quarantine_webhooks",
+            "quarantine_settlements": f"{base_path}/silver/quarantine_settlements",
+            "checkpoints_webhooks": f"{base_path}/checkpoints/webhooks",
+            "checkpoints_settlements": f"{base_path}/checkpoints/settlements",
         }
 
     elif normalized_mode == "databricks":
@@ -91,6 +95,10 @@ def resolve_storage_paths(
             "settlements": f"{base_path}/settlements",
             "fx_rates": f"{base_path}/fx_rates",
             "silver": f"{base_path.removesuffix('/bronze')}/silver",
+            "quarantine_webhooks": f"{base_path.removesuffix('/bronze')}/silver/quarantine_webhooks",
+            "quarantine_settlements": f"{base_path.removesuffix('/bronze')}/silver/quarantine_settlements",
+            "checkpoints_webhooks": f"{base_path.removesuffix('/bronze')}/checkpoints/webhooks",
+            "checkpoints_settlements": f"{base_path.removesuffix('/bronze')}/checkpoints/settlements",
         }
 
     return storage_paths
@@ -110,4 +118,9 @@ STORAGE_PATHS: dict[str, str] = resolve_storage_paths(ENV_MODE, STORAGE_BUCKET_N
 BRONZE_WEBHOOKS_PATH: str = STORAGE_PATHS.get("webhooks", "")
 BRONZE_SETTLEMENTS_PATH: str = STORAGE_PATHS.get("settlements", "")
 BRONZE_FX_RATES_PATH: str = STORAGE_PATHS.get("fx_rates", "")
+
 SILVER_PATH: str = STORAGE_PATHS.get("silver", "")
+QUARANTINE_WEBHOOKS: str = STORAGE_PATHS.get("quarantine_webhooks", "")
+QUARANTINE_SETTLEMENTS: str = STORAGE_PATHS.get("quarantine_settlements", "")
+CHECKPOINTS_WEBHOOKS: str = STORAGE_PATHS.get("checkpoints_webhooks", "")
+CHECKPOINTS_SETTLEMENTS: str = STORAGE_PATHS.get("checkpoints_settlements", "")
