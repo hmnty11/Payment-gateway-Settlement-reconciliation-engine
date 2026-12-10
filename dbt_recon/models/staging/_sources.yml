@@ -1,0 +1,119 @@
+version: 2
+
+sources:
+  - name: payment_silver
+    description: "Cleaned, quarantined-filtered, and deduplicated Silver Delta tables from Bronze."
+    database: workspace
+    schema: payment_recon
+    tables:
+      - name: silver_webhooks
+        description: "Deduplicated payment gateway webhook events (latest state per transaction_id)."
+        columns:
+          - name: event_id
+            description: "Unique webhook delivery identifier (evt_<hex>)."
+            data_tests:
+              - unique
+              - not_null
+          - name: timestamp
+            description: "UTC event receipt timestamp."
+            data_tests:
+              - not_null
+          - name: environment
+            description: "Runtime environment (production or sandbox)."
+            data_tests:
+              - not_null
+          - name: log_level
+            description: "Log severity level (e.g., INFO, WARN, ERROR)."
+            data_tests:
+              - not_null
+          - name: ip_address
+            description: "Customer IPv4 address (nullable)."
+          - name: user_id
+            description: "Unique customer identifier (user_<hex>)."
+            data_tests:
+              - not_null
+          - name: event_status
+            description: "Normalized lowercase transaction status."
+            data_tests:
+              - not_null
+          - name: transaction_id
+            description: "Canonical business transaction key (trx_<hex>)."
+            data_tests:
+              - unique
+              - not_null
+          - name: reference_id
+            description: "Merchant invoice/order reference (ref_INV-########)."
+            data_tests:
+              - not_null
+          - name: gateway_name
+            description: "Payment gateway provider (e.g., midtrans, stripe)."
+            data_tests:
+              - not_null
+          - name: payment_method
+            description: "Customer payment method."
+            data_tests:
+              - not_null
+          - name: amount
+            description: "Original positive transaction amount in source currency (Decimal(18, 2))."
+            data_tests:
+              - not_null
+          - name: currency
+            description: "Normalized uppercase ISO 4217 source currency code."
+            data_tests:
+              - not_null
+          - name: status_code
+            description: "HTTP status code returned by the payment gateway."
+            data_tests:
+              - not_null
+          - name: approval_code
+            description: "Acquirer bank approval code (APR-#########, nullable)."
+          - name: trace_id
+            description: "Distributed tracing UUID for observability."
+            data_tests:
+              - not_null
+
+      - name: silver_settlements
+        description: "Deduplicated partner bank settlement records (latest settlement per transaction_id)."
+        columns:
+          - name: settlement_id
+            description: "Primary key from partner bank settlement report (stl_<hex>)."
+            data_tests:
+              - unique
+              - not_null
+          - name: transaction_id
+            description: "Foreign key referencing internal transaction_id (trx_<hex>)."
+            data_tests:
+              - unique
+              - not_null
+          - name: transaction_date
+            description: "Transaction date recorded by the partner bank (YYYY-MM-DD)."
+            data_tests:
+              - not_null
+          - name: settlement_date
+            description: "Date funds were settled into the corporate bank account (YYYY-MM-DD)."
+            data_tests:
+              - not_null
+          - name: gross_amount
+            description: "Gross settlement amount converted to settlement currency (Decimal(18, 2))."
+            data_tests:
+              - not_null
+          - name: fee_amount
+            description: "Bank admin/MDR fee deducted from gross_amount (Decimal(18, 2))."
+            data_tests:
+              - not_null
+          - name: net_settled_amount
+            description: "Net settled amount received (gross_amount - fee_amount, Decimal(18, 2))."
+            data_tests:
+              - not_null
+          - name: settlement_currency
+            description: "Normalized uppercase ISO 4217 settlement currency code."
+            data_tests:
+              - not_null
+          - name: applied_fx_rate
+            description: "Exchange rate applied by the partner bank (Decimal(12, 4))."
+            data_tests:
+              - not_null
+          - name: bank_name
+            description: "Normalized uppercase partner bank name (e.g., BCA, MANDIRI, BRI, AMEX, JAGO, OVO)."
+            data_tests:
+              - not_null
