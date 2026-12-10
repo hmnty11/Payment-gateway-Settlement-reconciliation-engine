@@ -1,8 +1,38 @@
+# Environment & secrets
 *.env
 .env
-.venv
-minio
-__pycache__
-data_sample
-.pytest_cache
-.ruff_cache
+profiles.yml
+
+# Python virtual environments, bytecode, build & coverage
+.venv/
+__pycache__/
+*.py[cod]
+build/
+dist/
+*.egg-info/
+.coverage
+htmlcov/
+.pytest_cache/
+.ruff_cache/
+
+# Local storage & sample data
+minio/
+data_sample/
+
+# PySpark & Derby local state
+spark-warehouse/
+metastore_db/
+derby.log
+
+# dbt build, packages & logs
+dbt_recon/target/
+dbt_recon/dbt_packages/
+dbt_recon/logs/
+logs/
+
+# Editor (keep shared workspace settings, ignore personal IDE files) & OS
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+.DS_Store
+Thumbs.db
