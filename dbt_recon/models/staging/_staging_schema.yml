@@ -1,0 +1,136 @@
+version: 2
+
+models:
+  - name: stg_webhooks
+    description: "Staged and type-standardized payment gateway webhook events from silver_webhooks."
+    columns:
+      - name: event_id
+        description: "Unique webhook delivery identifier (evt_<hex>)."
+        data_tests:
+          - unique
+          - not_null
+      - name: transaction_id
+        description: "Canonical business transaction key (trx_<hex>)."
+        data_tests:
+          - unique
+          - not_null
+      - name: currency
+        description: "Normalized uppercase ISO 4217 source currency code."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["IDR", "USD", "SGD", "EUR"]
+      - name: event_status
+        description: "Normalized lowercase transaction status."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["pending", "success", "failed", "cancelled"]
+      - name: environment
+        description: "Runtime environment where the event originated."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["production", "sandbox"]
+      - name: payment_method
+        description: "Customer payment method used for the transaction."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["credit_card", "qris", "bank_transfer", "e_wallet"]
+      - name: log_level
+        description: "Log severity level emitted by the payment service."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["INFO", "WARN", "ERROR"]
+      - name: amount
+        description: "Original transaction nominal in source currency (Decimal(18, 2))."
+        data_tests:
+          - not_null
+      - name: event_timestamp
+        description: "UTC event receipt timestamp."
+        data_tests:
+          - not_null
+      - name: event_date
+        description: "Calendar date derived from event_timestamp."
+        data_tests:
+          - not_null
+      - name: user_id
+        description: "Unique customer identifier (user_<hex>)."
+        data_tests:
+          - not_null
+      - name: reference_id
+        description: "Merchant invoice or order reference."
+        data_tests:
+          - not_null
+      - name: gateway_name
+        description: "Payment gateway provider (e.g., midtrans, stripe)."
+        data_tests:
+          - not_null
+      - name: status_code
+        description: "HTTP status code returned by the payment gateway (cast to int)."
+        data_tests:
+          - not_null
+      - name: trace_id
+        description: "Distributed tracing UUID for observability."
+        data_tests:
+          - not_null
+      - name: approval_code
+        description: "Acquirer bank approval code for card transactions (nullable for non-card methods)."
+      - name: ip_address
+        description: "Customer IPv4 address (nullable for certain gateway logs)."
+
+  - name: stg_bank_settlements
+    description: "Staged and type-standardized partner bank settlement records from silver_settlements."
+    columns:
+      - name: settlement_id
+        description: "Primary key from the partner bank settlement report (stl_<hex>)."
+        data_tests:
+          - unique
+          - not_null
+      - name: transaction_id
+        description: "Foreign key linking to internal transaction_id (trx_<hex>)."
+        data_tests:
+          - unique
+          - not_null
+      - name: settlement_currency
+        description: "Normalized uppercase ISO 4217 settlement currency code."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["IDR", "USD", "SGD", "EUR"]
+      - name: gross_amount
+        description: "Gross settlement amount converted to settlement currency (Decimal(18, 2))."
+        data_tests:
+          - not_null
+      - name: fee_amount
+        description: "Bank admin/MDR fee deducted from gross_amount (Decimal(18, 2))."
+        data_tests:
+          - not_null
+      - name: net_settled_amount
+        description: "Net settled amount received (gross_amount - fee_amount, Decimal(18, 2))."
+        data_tests:
+          - not_null
+      - name: applied_fx_rate
+        description: "Exchange rate applied by the partner bank (Decimal(12, 4))."
+        data_tests:
+          - not_null
+      - name: transaction_date
+        description: "Transaction date according to partner bank records."
+        data_tests:
+          - not_null
+      - name: settlement_date
+        description: "Date funds were settled into the corporate bank account."
+        data_tests:
+          - not_null
+      - name: bank_name
+        description: "Normalized uppercase partner bank name."
+        data_tests:
+          - not_null
