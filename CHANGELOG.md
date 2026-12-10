@@ -2,6 +2,17 @@
 
 <!-- version list -->
 
+## v1.17.0 (2026-12-10)
+
+### Features
+
+- **data_gen**: Randomize initial webhook attempt status
+  ([`4c5d7d9`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/4c5d7d9e55bdffc6f441ec542566c5adee625d1c))
+
+- **dbt**: Add staging models and _staging_schema.yml data tests
+  ([`095a71b`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/095a71bbf06cc67242764fae54b59abb489ebeb3))
+
+
 ## v1.16.0 (2026-12-10)
 
 ### Chores
