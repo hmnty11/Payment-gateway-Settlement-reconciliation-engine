@@ -1,0 +1,26 @@
+name: dbt_recon
+version: 1.0.0
+dbt-cloud:
+    project-id: 70506183185222
+config-version: 2
+profile: dbt_recon
+model-paths: [models]
+seed-paths: [seeds]
+snapshot-paths: [snapshots]
+test-paths: [tests]
+clean-targets: [target, dbt_packages]
+
+models:
+  dbt_recon:
+    staging: {+materialized: view }
+    intermediate: {+materialized: view}
+    marts: {+materialized: table}
+
+seeds:
+  dbt_recon:
+    fx_rates:
+      +column_types:
+        rate_date: date
+        base_currency: string
+        target_currency: string
+        exchange_rate: decimal(12, 4)

@@ -1,0 +1,28 @@
+version: 2
+
+seeds:
+  - name: fx_rates
+    description: "Daily reference FX rates for supported currencies converted to IDR."
+    columns:
+      - name: rate_date
+        description: "Effective date of the exchange rate (YYYY-MM-DD)."
+        data_tests:
+          - not_null
+      - name: base_currency
+        description: "Source ISO 4217 currency code."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["IDR", "USD", "SGD", "EUR"]
+      - name: target_currency
+        description: "Destination ISO 4217 currency code."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["IDR"]
+      - name: exchange_rate
+        description: "Conversion multiplier (1 base unit = X target units)."
+        data_tests:
+          - not_null
