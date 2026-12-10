@@ -1,0 +1,14 @@
+# Copy this file to ~/.dbt/profiles.yml (or %USERPROFILE%\.dbt\profiles.yml on Windows)
+# and ensure DATABRICKS_HOST, DATABRICKS_HTTP_PATH, and DATABRICKS_TOKEN are set.
+
+dbt_recon:
+  target: dev
+  outputs:
+    dev:
+      type: databricks
+      catalog: workspace
+      schema: payment_recon
+      host: "{{ env_var('DATABRICKS_HOST') }}"
+      http_path: "{{ env_var('DATABRICKS_HTTP_PATH') }}"
+      token: "{{ env_var('DATABRICKS_TOKEN') }}"
+      threads: 4
