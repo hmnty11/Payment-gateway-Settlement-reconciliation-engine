@@ -2,6 +2,50 @@
 
 <!-- version list -->
 
+## v1.16.0 (2026-12-10)
+
+### Chores
+
+- Add dbt configuration and seeds
+  ([`c2b6467`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/c2b646712b88a539b872afe739ac15a84fc80a4a))
+
+- Add dbt-databricks dependencies and sync in uv.lock
+  ([`7b997ed`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/7b997edbc596691d088a31619b1c807541bd8b2b))
+
+- Add fx_rates data into seeds
+  ([`dc21aa1`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/dc21aa17563f3bc503ea419d1c562348003aec88))
+
+- Update .env.example and .gitignore for dbt and spark artifacts
+  ([`66e5abe`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/66e5abe7a16dc7e8ee6cddabbf3074e03aaeb32d))
+
+- **config**: Add silver path dedicated for webhooks and settlements
+  ([`9be8594`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/9be85949cee5659bf4384dd24b313d84af03593e))
+
+- **dbt**: Add profiles.yml.example template
+  ([`b8b16ac`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/b8b16ac224cf5d526266dffb51f59d04484ee828))
+
+- **vscode**: Update workspace settings
+  ([`c58ad1d`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/c58ad1d3b9e2c140f470502249be69c000cb9f0d))
+
+### Features
+
+- **dbt**: Add staging _sources.yml schema and data tests
+  ([`94350e6`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/94350e61483948c7cc7ae423bd1bcd0b07b44267))
+
+### Refactoring
+
+- **config**: Harden env fallbacks and enforce 9-key silver path parity
+  ([`8b94ff8`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/8b94ff83d3fefb76e12ad6785f1d5a3e39efd528))
+
+### Testing
+
+- **config**: Update databricks silver paths and reload coverage
+  ([`3da3560`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/3da3560ad5e422e4d9de70ceb6faed2e5e98769e))
+
+- **config**: Verify hardened env fallbacks, validation, and path parity
+  ([`228e1d3`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/228e1d3123cf8d7c67055f14ed8df6856a6dffb1))
+
+
 ## v1.15.0 (2026-12-09)
 
 ### Chores
