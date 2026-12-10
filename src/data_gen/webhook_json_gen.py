@@ -72,7 +72,9 @@ def generate_single_webhook(
             "attempts": [
                 {
                     "attempt_no": 1,
-                    "status": "success",
+                    "status": random.choice(
+                        ["success", "pending", "cancelled", "failed"]
+                    ),
                     "attempt_time": timestamp,
                     "reason": None,
                 }
