@@ -1,0 +1,81 @@
+version: 2
+
+models:
+  - name: int_fx_converted
+    description: "Intermediate model converting webhook transaction amounts to expected gross and net IDR using daily reference FX rates and contracted payment method fee rates."
+    columns:
+      - name: transaction_id
+        description: "Canonical business transaction key (trx_<hex>)."
+        data_tests:
+          - unique
+          - not_null
+      - name: event_id
+        description: "Latest webhook delivery identifier for the transaction (evt_<hex>)."
+        data_tests:
+          - unique
+          - not_null
+      - name: user_id
+        description: "Unique customer identifier."
+        data_tests:
+          - not_null
+      - name: reference_id
+        description: "Merchant invoice or order reference."
+        data_tests:
+          - not_null
+      - name: gateway_name
+        description: "Payment gateway provider."
+        data_tests:
+          - not_null
+      - name: payment_method
+        description: "Customer payment method."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["credit_card", "qris", "bank_transfer", "e_wallet"]
+      - name: event_status
+        description: "Internal transaction status."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["pending", "success", "failed", "cancelled"]
+      - name: event_timestamp
+        description: "UTC webhook event timestamp."
+        data_tests:
+          - not_null
+      - name: event_date
+        description: "Calendar date used for daily FX rate lookup."
+        data_tests:
+          - not_null
+      - name: source_currency
+        description: "Original ISO 4217 transaction currency code."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["IDR", "USD", "SGD", "EUR"]
+      - name: original_amount
+        description: "Original transaction amount in source currency (Decimal(18, 2))."
+        data_tests:
+          - not_null
+      - name: applied_reference_fx_rate
+        description: "Daily reference FX rate to IDR (1.0000 when source_currency = 'IDR', Decimal(12, 4))."
+        data_tests:
+          - not_null
+      - name: expected_gross_idr
+        description: "Expected gross amount in IDR (original_amount * applied_reference_fx_rate, Decimal(18, 2))."
+        data_tests:
+          - not_null
+      - name: contracted_fee_rate
+        description: "Contracted admin fee rate by payment method (Decimal(6, 4))."
+        data_tests:
+          - not_null
+      - name: contracted_fee_idr
+        description: "Expected contracted admin fee in IDR (Decimal(18, 2))."
+        data_tests:
+          - not_null
+      - name: expected_net_idr
+        description: "Expected net amount in IDR (expected_gross_idr - contracted_fee_idr, Decimal(18, 2))."
+        data_tests:
+          - not_null
