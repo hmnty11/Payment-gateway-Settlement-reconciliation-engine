@@ -11,10 +11,12 @@ test-paths: [tests]
 clean-targets: [target, dbt_packages]
 
 models:
+  
   dbt_recon:
     staging: {+materialized: view }
     intermediate: {+materialized: view}
     marts: {+materialized: table}
+
 
 seeds:
   dbt_recon:
