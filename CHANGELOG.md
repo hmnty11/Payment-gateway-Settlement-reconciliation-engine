@@ -2,6 +2,28 @@
 
 <!-- version list -->
 
+## v1.18.0 (2026-12-11)
+
+### Chores
+
+- Sync in uvlock into 1.17.0
+  ([`26d6a70`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/26d6a70ba685b7880a1c0bc7116a0d76a6121257))
+
+- **deps**: Add sqlfluff dev dependency and tidy dbt_project.yml
+  ([`779c915`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/779c915ac3078f18991825985fa8638ed5e5268c))
+
+### Features
+
+- **dbt**: Add intermediatte webhook and schema
+  ([`08db24f`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/08db24f973d1d52a7c8b18f3130fb1aa98f7f146))
+
+- **dbt**: Add snap_transaction_status SCD Type 2 snapshot
+  ([`56bb377`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/56bb377d74d83a66398876ccdbc1effef3305e5d))
+
+- **dbt**: Implement fct_reconciliation gold mart model
+  ([`8f725ed`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/8f725ed13bb99495cb8c85be007ba2abdd866ded))
+
+
 ## v1.17.0 (2026-12-10)
 
 ### Features
