@@ -2416,7 +2416,7 @@ wheels = [
 
 [[package]]
 name = "payment-recon"
-version = "1.15.0"
+version = "1.17.0"
 source = { editable = "." }
 dependencies = [
     { name = "apache-airflow" },
