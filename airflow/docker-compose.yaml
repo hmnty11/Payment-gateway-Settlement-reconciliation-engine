@@ -1,0 +1,302 @@
+# ==============================================================================
+# Docker Compose — Apache Airflow 3 untuk Payment Reconciliation Engine
+# ==============================================================================
+# Catatan Arsitektur:
+# - File ini mengikuti arsitektur Airflow 3 (API Server, Scheduler,
+#   DAG Processor, Triggerer, dan Postgres 16 sebagai metadata DB).
+# - Menggunakan LocalExecutor (cocok untuk lingkungan laptop/single-host tanpa
+#   perlu Redis & Celery Worker tambahan, hemat RAM untuk Docker Windows).
+# - Mem-build custom image dari airflow/dockerfile (berisi Java 21, PySpark,
+#   Delta Lake, dbt-databricks, boto3, dan databricks-sdk).
+#
+# Cara Menjalankan (dari root repositori atau folder airflow/):
+#   1. Pastikan berkas .env di root repositori sudah terisi.
+#   2. Jika memakai ENV_MODE=local, nyalakan MinIO terlebih dahulu dari root:
+#        docker compose up -d
+#   3. Bangun & nyalakan Airflow dari root repositori:
+#        docker compose -f airflow/docker-compose.yaml up -d --build
+#   4. Buka UI Airflow di http://localhost:8080 (default: airflow / airflow).
+#
+# Variabel Opsional (dapat di-override via airflow/.env atau shell):
+#   AIRFLOW_IMAGE_NAME         - Nama tag custom image (default: payment-recon-airflow:3.4.1)
+#   AIRFLOW_UID                - UID proses kontainer di Linux/WSL (default: 50000)
+#   AIRFLOW_PROJ_DIR           - Root folder aset Airflow lokal (default: .)
+#   _AIRFLOW_WWW_USER_USERNAME - Username login UI Airflow (default: airflow)
+#   _AIRFLOW_WWW_USER_PASSWORD - Password login UI Airflow (default: airflow)
+# ==============================================================================
+
+---
+# Blok konfigurasi bersama (&airflow-common) yang diwarisi oleh seluruh service
+# Airflow (apiserver, scheduler, dag-processor, triggerer, init, dan cli).
+x-airflow-common: &airflow-common
+  # Menggunakan custom image hasil build pada service airflow-init.
+  # Build diletakkan tunggal di airflow-init agar tidak terjadi race condition
+  # saat Docker Buildx Bake mem-build image yang sama paralel di 5 service.
+  image: ${AIRFLOW_IMAGE_NAME:-payment-recon-airflow:3.4.1}
+  pull_policy: if_not_present
+
+  # Muat seluruh kredensial & konfigurasi proyek (ENV_MODE, MinIO, Databricks)
+  # langsung dari .env di root repositori agar tidak ada duplikasi rahasia.
+  env_file:
+    - ${ENV_FILE_PATH:-../.env}
+
+  environment:
+    &airflow-common-env # --- Konfigurasi Inti Airflow 3 & Executor ---
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__CORE__AUTH_MANAGER: airflow.providers.fab.auth_manager.fab_auth_manager.FabAuthManager
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg://airflow:airflow@postgres/airflow
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    AIRFLOW__CORE__PARALLELISM: "4"
+
+    # Konfigurasi komunikasi internal Airflow 3 antara worker task & API Server.
+    AIRFLOW__CORE__EXECUTION_API_SERVER_URL: "http://airflow-apiserver:8080/execution/"
+    AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW__API_AUTH__JWT_SECRET:-airflow_jwt_secret}
+    AIRFLOW__API_AUTH__JWT_ISSUER: ${AIRFLOW__API_AUTH__JWT_ISSUER:-airflow}
+
+    # Aktifkan healthcheck HTTP bawaan scheduler untuk monitoring kesehatan service.
+    AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "true"
+    AIRFLOW_CONFIG: "/opt/airflow/config/airflow.cfg"
+
+    # --- Konfigurasi Khusus Proyek Payment Reconciliation ---
+    # Tambahkan /opt/airflow/src agar import modul proyek (payment_recon,
+    # data_gen, ingestion, spark_jobs) langsung terbaca dari dalam DAG.
+    PYTHONPATH: /opt/airflow/src:/opt/airflow
+
+    # Override MINIO_ENDPOINT di .env (http://localhost:9000 -> host.docker.internal)
+    # karena `localhost` di dalam kontainer merujuk ke kontainer Airflow sendiri,
+    # bukan ke kontainer MinIO yang berjalan di docker-compose root.
+    MINIO_ENDPOINT: http://host.docker.internal:9000
+
+    # Ikat Spark Driver lokal ke loopback kontainer agar tidak gagal resolve hostname.
+    SPARK_LOCAL_IP: "127.0.0.1"
+
+    # Arahkan dbt ke profil non-secret di dalam image (~/.dbt/profiles.yml)
+    # serta lokasi folder proyek dbt_recon yang di-mount ke kontainer.
+    DBT_PROFILES_DIR: /home/airflow/.dbt
+    DBT_PROJECT_DIR: /opt/airflow/dbt_recon
+
+  # Izinkan kontainer mengakses port host (misal MinIO :9000) baik di Docker
+  # Desktop Windows/macOS maupun Docker Engine di Linux.
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
+
+  volumes:
+    # Folder runtime Airflow (DAGs, logs eksekusi, konfigurasi, plugin kustom)
+    - ${AIRFLOW_PROJ_DIR:-.}/dags:/opt/airflow/dags
+    - ${AIRFLOW_PROJ_DIR:-.}/logs:/opt/airflow/logs
+    - ${AIRFLOW_PROJ_DIR:-.}/config:/opt/airflow/config
+    - ${AIRFLOW_PROJ_DIR:-.}/plugins:/opt/airflow/plugins
+    # Mount live kode proyek agar perubahan pada src/, dbt_recon/, scripts/,
+    # dan data_sample/ langsung tersedia di kontainer tanpa perlu rebuild image.
+    - ../src:/opt/airflow/src
+    - ../dbt_recon:/opt/airflow/dbt_recon
+    - ../scripts:/opt/airflow/scripts
+    - ../data_sample:/opt/airflow/data_sample
+    # Named volume untuk cache JAR Delta Lake & Hadoop AWS agar PySpark lokal
+    # tidak mengunduh ulang pustaka Java setiap kali kontainer dibuat ulang.
+    - airflow-ivy-cache:/home/airflow/.ivy2
+
+  user: "${AIRFLOW_UID:-50000}:0"
+
+  # Seluruh layanan Airflow menunggu database PostgreSQL berstatus healthy.
+  depends_on: &airflow-common-depends-on
+    postgres:
+      condition: service_healthy
+
+services:
+  # ----------------------------------------------------------------------------
+  # 1. PostgreSQL 16 — Metadata Database untuk DAG run, Task state, & XCom
+  # ----------------------------------------------------------------------------
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow
+      POSTGRES_DB: airflow
+    volumes:
+      - postgres-db-volume:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "airflow"]
+      interval: 10s
+      retries: 5
+      start_period: 5s
+    restart: always
+
+  # ----------------------------------------------------------------------------
+  # 2. Airflow API Server — UI Web (port 8080) & REST / Task Execution API
+  # ----------------------------------------------------------------------------
+  airflow-apiserver:
+    <<: *airflow-common
+    command: api-server
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test:
+        ["CMD", "curl", "--fail", "http://localhost:8080/api/v2/monitor/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    restart: always
+    depends_on:
+      <<: *airflow-common-depends-on
+      airflow-init:
+        condition: service_completed_successfully
+
+  # ----------------------------------------------------------------------------
+  # 3. Airflow Scheduler — Menjadwalkan & mengeksekusi task via LocalExecutor
+  # ----------------------------------------------------------------------------
+  airflow-scheduler:
+    <<: *airflow-common
+    command: scheduler
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          'airflow jobs check --job-type SchedulerJob --hostname "$${HOSTNAME}"',
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    restart: always
+    depends_on:
+      <<: *airflow-common-depends-on
+      airflow-init:
+        condition: service_completed_successfully
+
+  # ----------------------------------------------------------------------------
+  # 4. Airflow DAG Processor — Mem-parsing berkas Python di airflow/dags/
+  # ----------------------------------------------------------------------------
+  airflow-dag-processor:
+    <<: *airflow-common
+    command: dag-processor
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          'airflow jobs check --job-type DagProcessorJob --hostname "$${HOSTNAME}"',
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    restart: always
+    depends_on:
+      <<: *airflow-common-depends-on
+      airflow-init:
+        condition: service_completed_successfully
+
+  # ----------------------------------------------------------------------------
+  # 5. Airflow Triggerer — Menjalankan deferrable operators / sensor asinkron
+  # ----------------------------------------------------------------------------
+  airflow-triggerer:
+    <<: *airflow-common
+    command: triggerer
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          'airflow jobs check --job-type TriggererJob --hostname "$${HOSTNAME}"',
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    restart: always
+    depends_on:
+      <<: *airflow-common-depends-on
+      airflow-init:
+        condition: service_completed_successfully
+
+  # ----------------------------------------------------------------------------
+  # 6. Airflow Init (One-shot) — Migrasi DB, buat user admin, & cek resource
+  # ----------------------------------------------------------------------------
+  airflow-init:
+    <<: *airflow-common
+    # Bangun custom image sekali di sini dengan context di root repositori (..)
+    # agar Dockerfile dapat menyalin dbt_recon/profiles.yml.example tanpa duplikasi.
+    build:
+      context: ..
+      dockerfile: airflow/dockerfile
+    entrypoint: /bin/bash
+    # yamllint disable rule:line-length
+    command:
+      - -c
+      - |
+        export AIRFLOW_UID="${AIRFLOW_UID:-50000}"
+        one_meg=1048576
+        mem_available=$$(($$(getconf _PHYS_PAGES) * $$(getconf PAGE_SIZE) / one_meg))
+        cpus_available=$$(grep -cE 'cpu[0-9]+' /proc/stat)
+        disk_available=$$(df / | tail -1 | awk '{print $$4}')
+        warning_resources="false"
+        if (( mem_available < 4000 )) ; then
+          echo
+          echo -e "\033[1;33mWARNING!!!: Not enough memory available for Docker.\e[0m"
+          echo "At least 4GB of memory required. You have $$(numfmt --to iec $$((mem_available * one_meg)))"
+          echo
+          warning_resources="true"
+        fi
+        if (( cpus_available < 2 )); then
+          echo
+          echo -e "\033[1;33mWARNING!!!: Not enough CPUS available for Docker.\e[0m"
+          echo "At least 2 CPUs recommended. You have $${cpus_available}"
+          echo
+          warning_resources="true"
+        fi
+        if (( disk_available < one_meg * 10 )); then
+          echo
+          echo -e "\033[1;33mWARNING!!!: Not enough Disk space available for Docker.\e[0m"
+          echo "At least 10 GBs recommended. You have $$(numfmt --to iec $$((disk_available * 1024 )))"
+          echo
+          warning_resources="true"
+        fi
+        if [[ $${warning_resources} == "true" ]]; then
+          echo
+          echo -e "\033[1;33mWARNING!!!: You have not enough resources to run Airflow (see above)!\e[0m"
+          echo "Please follow the instructions to increase amount of resources available:"
+          echo "   https://airflow.apache.org/docs/apache-airflow/stable/howto/docker-compose/index.html#before-you-begin"
+          echo
+        fi
+        echo "Ensuring Airflow runtime directories exist..."
+        mkdir -v -p /opt/airflow/{logs,dags,plugins,config}
+        echo "Airflow version:"
+        /entrypoint airflow version
+        echo "Running airflow config list to create default config file if missing."
+        /entrypoint airflow config list >/dev/null
+        echo "Setting ownership of Airflow runtime dirs to ${AIRFLOW_UID:-50000}:0"
+        chown -v -R "${AIRFLOW_UID:-50000}:0" /opt/airflow/{logs,dags,plugins,config}
+        ls -la /opt/airflow/{logs,dags,plugins,config}
+    # yamllint enable rule:line-length
+    environment:
+      <<: *airflow-common-env
+      _AIRFLOW_DB_MIGRATE: "true"
+      _AIRFLOW_WWW_USER_CREATE: "true"
+      _AIRFLOW_WWW_USER_USERNAME: ${_AIRFLOW_WWW_USER_USERNAME:-airflow}
+      _AIRFLOW_WWW_USER_PASSWORD: ${_AIRFLOW_WWW_USER_PASSWORD:-airflow}
+    user: "0:0"
+
+  # ----------------------------------------------------------------------------
+  # 7. Airflow CLI (Profil debug) — Menjalankan perintah CLI ad-hoc
+  # Contoh: docker compose -f airflow/docker-compose.yaml run --rm airflow-cli dags list
+  # ----------------------------------------------------------------------------
+  airflow-cli:
+    <<: *airflow-common
+    profiles:
+      - debug
+    environment:
+      <<: *airflow-common-env
+      CONNECTION_CHECK_MAX_COUNT: "0"
+    # Workaround entrypoint agar argumen CLI Airflow diteruskan dengan bersih.
+    command:
+      - bash
+      - -c
+      - airflow
+    depends_on:
+      <<: *airflow-common-depends-on
+
+volumes:
+  # Penyimpanan persisten metadata PostgreSQL & cache JAR Spark/Delta.
+  postgres-db-volume:
+  airflow-ivy-cache:

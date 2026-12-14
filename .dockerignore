@@ -1,0 +1,25 @@
+.git/
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Jangan kirim kredensial atau data lokal ke Docker build context
+.env
+*.env
+profiles.yml
+minio/
+data_sample/
+spark-warehouse/
+metastore_db/
+logs/
+
+# Cache build lokal & runtime Airflow
+dbt_recon/target/
+dbt_recon/dbt_packages/
+dbt_recon/logs/
+airflow/logs/
+airflow/config/

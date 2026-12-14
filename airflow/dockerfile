@@ -1,0 +1,72 @@
+# ==============================================================================
+# Custom Apache Airflow Image — Cross-Border Payment Reconciliation Engine
+# ==============================================================================
+# Image resmi apache/airflow hanya berisi mesin Airflow (tanpa Java, PySpark,
+# dbt-databricks, maupun SDK penyimpanan cloud). Dockerfile ini memperluas image
+# resmi agar task DAG dapat menjalankan seluruh alur pipeline proyek:
+#   1. Data Generator & Cloud/MinIO Ingestion (Faker, boto3, databricks-sdk)
+#   2. Pemrosesan Bronze -> Silver (PySpark 4.x + Delta Lake 4.x + Java 21)
+#   3. Transformasi Silver -> Gold (dbt-core + dbt-databricks)
+#
+# Catatan build context:
+#   Dockerfile ini dibangun dengan build context di root repositori (..)
+#   melalui konfigurasi `build.context: ..` pada airflow/docker-compose.yaml
+#   agar dapat mengakses berkas dbt_recon/profiles.yml.example dengan aman.
+# ==============================================================================
+
+FROM apache/airflow:3.4.1
+
+# ------------------------------------------------------------------------------
+# 1. Dependensi Sistem Operasi (dijalankan sebagai root)
+# ------------------------------------------------------------------------------
+# PySpark berjalan di atas JVM sehingga wajib memiliki Java Runtime (JRE).
+# Base image apache/airflow:3.4.1 berbasis Debian 13 (Trixie), yang menyediakan
+# OpenJDK 21 (kompatibel penuh dengan PySpark >= 4.2.0 & Delta Lake >= 4.4.1).
+# Paket procps menyediakan utilitas proses (`ps`) yang dipakai skrip Spark.
+USER root
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        openjdk-21-jre-headless \
+        procps \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/* \
+    # Buat symlink netral arsitektur (/usr/lib/jvm/java-home) agar JAVA_HOME
+    # tetap valid baik di host x86_64 (amd64) maupun ARM64 (Apple Silicon).
+    && ln -sfn "$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")" /usr/lib/jvm/java-home
+
+# Ekspos lokasi Java ke seluruh proses Airflow worker/scheduler & Spark driver.
+ENV JAVA_HOME=/usr/lib/jvm/java-home
+ENV PATH="${JAVA_HOME}/bin:${PATH}"
+
+# ------------------------------------------------------------------------------
+# 2. Konfigurasi Profil dbt Aman Tanpa Rahasia
+# ------------------------------------------------------------------------------
+# Salin templat profiles.yml.example ke ~/.dbt/profiles.yml milik user airflow
+# (UID 50000). Berkas ini aman karena hanya memakai env_var(...) untuk membaca
+# DATABRICKS_HOST, DATABRICKS_HTTP_PATH, dan DATABRICKS_TOKEN saat runtime.
+COPY --chown=50000:0 dbt_recon/profiles.yml.example /home/airflow/.dbt/profiles.yml
+
+# Siapkan folder ~/.ivy2 untuk menyimpan cache JAR Delta Lake & Hadoop AWS S3A
+# agar dimiliki oleh user airflow (UID 50000) sebelum volume Docker dipasang.
+RUN mkdir -p /home/airflow/.ivy2 \
+    && chown -R 50000:0 /home/airflow/.dbt /home/airflow/.ivy2
+
+# ------------------------------------------------------------------------------
+# 3. Instalasi Dependensi Python Proyek (dijalankan sebagai user non-root airflow)
+# ------------------------------------------------------------------------------
+# Kembali ke user airflow (UID 50000) sesuai standar keamanan image Airflow.
+# Memakai `uv pip install` bawaan image menuju Python sistem container tanpa
+# menyentuh instalasi apache-airflow agar versi dan constraint Airflow tetap utuh.
+USER airflow
+
+RUN uv pip install --python /home/airflow/.local/bin/python --no-cache \
+    "boto3>=1.43.118" \
+    "databricks-sdk>=0.117.0" \
+    "dbt-core>=1.12.5" \
+    "dbt-databricks>=1.12.7" \
+    "delta-spark>=4.4.1" \
+    "faker>=40.44.0" \
+    "pandas<=3.0.0" \
+    "pyspark>=4.2.0" \
+    "python-dotenv>=1.2.4"
