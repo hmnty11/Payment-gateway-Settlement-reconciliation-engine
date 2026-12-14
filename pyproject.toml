@@ -1,6 +1,6 @@
 [project]
 name = "payment-recon"
-version = "1.18.0"
+version = "1.19.0"
 description = "Cross-Border Payment Gateway & Settlement Reconciliation Engine"
 readme = "README.md"
 authors = [

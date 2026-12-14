@@ -2,6 +2,27 @@
 
 <!-- version list -->
 
+## v1.19.0 (2026-12-14)
+
+### Chores
+
+- **airflow**: Add custom Dockerfile, Docker Compose, and ignore rules
+  ([`e07713d`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/e07713d9fd75c7cff3c871a15c751026a599a83d))
+
+- **airflow**: Add WIP recon_pipelines DAG scaffold
+  ([`835b40d`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/835b40d9785d1e2cdb9ed5c59bb72429837ac8be))
+
+### Features
+
+- **dbt**: Discrepancyy audit
+  ([`f6e08b3`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/f6e08b379d71bed171cb53cdb604a74774c9bff6))
+
+### Testing
+
+- **dbt**: Testing marts
+  ([`b999074`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/b9990742b37a1670faa558dae3f36dcc10ef0f8a))
+
+
 ## v1.18.0 (2026-12-11)
 
 ### Chores
