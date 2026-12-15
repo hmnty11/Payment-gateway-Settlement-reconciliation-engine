@@ -28,7 +28,10 @@ USER root
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         openjdk-21-jre-headless \
+        ca-certificates \
+        ca-certificates-java \
         procps \
+    && update-ca-certificates -f \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/* \
     # Buat symlink netral arsitektur (/usr/lib/jvm/java-home) agar JAVA_HOME
@@ -49,8 +52,11 @@ COPY --chown=50000:0 dbt_recon/profiles.yml.example /home/airflow/.dbt/profiles.
 
 # Siapkan folder ~/.ivy2 untuk menyimpan cache JAR Delta Lake & Hadoop AWS S3A
 # agar dimiliki oleh user airflow (UID 50000) sebelum volume Docker dipasang.
+
 RUN mkdir -p /home/airflow/.ivy2 \
-    && chown -R 50000:0 /home/airflow/.dbt /home/airflow/.ivy2
+    /home/airflow/.ivy2.5.2 \
+    && chown -R 50000:0 /home/airflow/.dbt /home/airflow/.ivy2 /home/airflow/.ivy2.5.2
+    
 
 # ------------------------------------------------------------------------------
 # 3. Instalasi Dependensi Python Proyek (dijalankan sebagai user non-root airflow)
@@ -59,6 +65,8 @@ RUN mkdir -p /home/airflow/.ivy2 \
 # Memakai `uv pip install` bawaan image menuju Python sistem container tanpa
 # menyentuh instalasi apache-airflow agar versi dan constraint Airflow tetap utuh.
 USER airflow
+
+
 
 RUN uv pip install --python /home/airflow/.local/bin/python --no-cache \
     "boto3>=1.43.118" \
@@ -70,3 +78,13 @@ RUN uv pip install --python /home/airflow/.local/bin/python --no-cache \
     "pandas<=3.0.0" \
     "pyspark>=4.2.0" \
     "python-dotenv>=1.2.4"
+
+
+RUN /home/airflow/.local/bin/python -c \
+    "from pyspark.sql import SparkSession; \
+    spark = SparkSession.builder \
+        .master('local[1]') \
+        .appName('warm-ivy-cache') \
+        .config('spark.jars.packages', 'io.delta:delta-spark_4.3_2.13:4.5.0,org.apache.hadoop:hadoop-aws:3.5.0,software.amazon.awssdk:bundle:2.57.4') \
+        .getOrCreate(); \
+    spark.stop()"
