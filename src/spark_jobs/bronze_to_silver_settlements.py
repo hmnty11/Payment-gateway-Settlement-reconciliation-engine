@@ -1,3 +1,5 @@
+"""Bronze-to-Silver PySpark transformations and streaming runner for bank settlement CSVs."""
+
 from __future__ import annotations
 
 import pyspark.sql.functions as F
@@ -83,20 +85,20 @@ def cast_and_clean_settlements(df: DataFrame) -> DataFrame:
 
 
 def quarantine_invalid_settlements(df: DataFrame) -> tuple[DataFrame, DataFrame]:
-    """Pisahkan baris mutasi bank yang valid dari baris cacat ke karantina (DLQ).
+    """
+    Separate valid bank settlement rows from invalid records routed to the DLQ.
 
     Parameters
     ----------
     df : DataFrame
-        DataFrame hasil pembersihan dan konversi tipe dari
-        ``cast_and_clean_settlements``.
+        Cleaned and type-cast DataFrame produced by ``cast_and_clean_settlements``.
 
     Returns
     -------
     tuple[DataFrame, DataFrame]
-        Pasangan ``(valid_df, quarantined_df)`` dengan 10 kolom kontrak pada
-        ``valid_df`` dan kolom tambahan ``rejection_reason`` serta
-        ``quarantined_at`` pada ``quarantined_df``.
+        Pair of ``(valid_df, quarantined_df)``, where ``valid_df`` retains the
+        10 canonical contract columns and ``quarantined_df`` appends
+        ``rejection_reason`` and ``quarantined_at``.
     """
     rules = [
         F.when(
@@ -198,6 +200,23 @@ def deduplicate_settlements(df: DataFrame) -> DataFrame:
 def upsert_settlements_to_silver_delta(
     spark_session: SparkSession, df: DataFrame, target_path: str
 ) -> None:
+    """
+    Idempotently upsert deduplicated bank settlements into a Silver Delta table.
+
+    Initializes the Delta table on first write. On subsequent writes, merges on
+    ``transaction_id`` and updates existing rows only when
+    ``source.settlement_date >= target.settlement_date`` so stale batches never
+    overwrite newer settlements.
+
+    Parameters
+    ----------
+    spark_session : SparkSession
+        Active SparkSession configured with Delta Lake extensions.
+    df : DataFrame
+        Deduplicated valid Silver settlement DataFrame.
+    target_path : str
+        Destination Delta table path (MinIO ``s3a://`` URI or Unity Catalog Volume).
+    """
     if df.isEmpty():
         return
 
@@ -219,7 +238,27 @@ def run_settlements_bronze_to_silver(
     quarantine_path: str,
     checkpoint_path: str,
 ) -> None:
+    """
+    Execute the Bronze-to-Silver Structured Streaming pipeline for bank settlements.
 
+    Reads Bronze CSV files with ``PERMISSIVE`` corrupt-record capture, cleans and
+    casts columns, routes invalid rows to the Delta quarantine table, deduplicates
+    valid settlements, and performs an idempotent Delta ``MERGE INTO`` upsert
+    using ``availableNow=True`` incremental checkpointing.
+
+    Parameters
+    ----------
+    spark : SparkSession
+        Active SparkSession configured with Delta Lake and storage credentials.
+    bronze_path : str
+        Source directory containing raw Bronze bank settlement CSV files.
+    silver_path : str
+        Destination path for the Silver Delta table.
+    quarantine_path : str
+        Destination path for the Dead-Letter Queue (DLQ) Delta table.
+    checkpoint_path : str
+        Streaming checkpoint directory tracking processed Bronze files.
+    """
     # read stream in bronze path
     raw_stream_df = spark.readStream.csv(
         bronze_path,
@@ -230,7 +269,8 @@ def run_settlements_bronze_to_silver(
     )
 
     # transformation and standarization
-    def _process_batch(batch_df: DataFrame, batch_id: int):
+    def _process_batch(batch_df: DataFrame, batch_id: int) -> None:
+        """Transform, quarantine, deduplicate, and upsert a single micro-batch."""
         clean_df = cast_and_clean_settlements(batch_df)  # cast and clean data
         valid_df, quarantine_df = quarantine_invalid_settlements(clean_df)
 

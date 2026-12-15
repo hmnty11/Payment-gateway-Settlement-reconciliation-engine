@@ -1,3 +1,5 @@
+"""Resilient Bronze object storage uploaders for MinIO S3 and Databricks Unity Catalog Volumes."""
+
 from __future__ import annotations
 
 import random

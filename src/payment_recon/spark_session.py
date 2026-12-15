@@ -1,3 +1,5 @@
+"""SparkSession factory supporting local Delta Lake + MinIO S3A and Databricks runtimes."""
+
 from delta import configure_spark_with_delta_pip
 from pyspark.sql import SparkSession
 

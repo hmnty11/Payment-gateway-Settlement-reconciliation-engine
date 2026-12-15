@@ -1,3 +1,5 @@
+"""Environment detection and dual-mode (MinIO local vs Databricks) storage path configuration."""
+
 import os
 from collections.abc import Mapping
 

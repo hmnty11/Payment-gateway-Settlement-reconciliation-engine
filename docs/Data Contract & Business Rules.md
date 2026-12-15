@@ -81,6 +81,7 @@ Data yang mengalami kerusakan teknis sistematis **dilarang** masuk ke tabel Silv
    * `MINUS_AMOUNT`: Nilai `transaction.amount < 0`.
 4. **Missing Timestamp (`MISSING_TIMESTAMP`):** Nilai `timestamp IS NULL`.
 5. **Invalid Currency (`INVALID_CURRENCY`):** Nilai `transaction.currency IS NULL` atau tidak termasuk dalam daftar mata uang yang didukung (`USD`, `SGD`, `EUR`, `IDR`).
+6. **Missing Event Identity (`INVALID_ID`):** Baris dengan `event_id IS NULL` atau bernilai string kosong.
 
 ### B. Deduplikasi dan Idempotensi Data
 1. **Exact Duplicate Delivery:** Jika terdapat lebih dari satu log dengan `event_id` yang identik, simpan hanya satu baris pertama (`dropDuplicates(['event_id'])`).
@@ -118,3 +119,116 @@ $$\text{Variance Percentage} = \frac{\text{Variance IDR}}{\text{Expected Net IDR
 | **`UNSETTLED_INTERNAL`** | Transaksi internal sukses, belum tercatat di mutasi bank ($< 3$ hari = *Late Arriving*, $> 3$ hari = *Overdue*). | `fct_discrepancy_audit` |
 | **`MISSING_IN_INTERNAL`** | Uang masuk di mutasi bank, tetapi `transaction_id` tidak ada di catatan sistem aplikasi (*Ghost Payment*). | `fct_discrepancy_audit` |
 | **`STATUS_MISMATCH`** | Internal mencatat `failed`/`cancelled`, tetapi bank mencairkan dana (*Zombie Payment*). | `fct_discrepancy_audit` |
+
+---
+
+## 4. Kontrak Skema Output Lapisan Gold & Pengujian TDD Hilir (dbt)
+
+Bagian ini mengunci struktur kolom, tipe data presisi, aturan *nullability*, dan gerbang pengujian otomatis (*Downstream TDD*) untuk seluruh aset yang dihasilkan oleh `dbt_recon` di Unity Catalog (`workspace.payment_recon`).
+
+### A. Model Perantara Konversi Kurs (`int_fx_converted` — View)
+Menggabungkan `stg_webhooks` dengan `fx_rates` untuk menstandarkan nominal transaksi ke rupiah (`IDR`) sebelum pencocokan dengan mutasi bank.
+
+| Nama Kolom | Tipe Data | Wajib (Not Null) | Keterangan & Aturan Validasi |
+| :--- | :--- | :---: | :--- |
+| `transaction_id` | String | Ya | Kunci unik transaksi (`unique`, `not_null`). |
+| `event_id` | String | Ya | Kunci unik peristiwa webhook terbaru (`unique`, `not_null`). |
+| `user_id` | String | Ya | Identitas pelanggan. |
+| `reference_id` | String | Ya | Referensi pesanan/invoice merchant. |
+| `gateway_name` | String | Ya | Penyedia layanan pembayaran. |
+| `payment_method` | String | Ya | Metode pembayaran (`credit_card`, `qris`, `bank_transfer`, `e_wallet`). |
+| `event_status` | String | Ya | Status transaksi internal (`pending`, `success`, `failed`, `cancelled`). |
+| `event_timestamp` | Timestamp | Ya | Waktu peristiwa webhook (`UTC`). |
+| `event_date` | Date | Ya | Tanggal transaksi untuk pencocokan kurs harian. |
+| `source_currency` | String | Ya | Kode mata uang asal (`IDR`, `USD`, `SGD`, `EUR`). |
+| `original_amount` | Decimal(18, 2) | Ya | Nominal transaksi asli dalam mata uang asal (`> 0`). |
+| `applied_reference_fx_rate` | Decimal(12, 4) | Ya | Kurs acuan harian ke `IDR` (wajib bernilai `1.0000` jika `source_currency = 'IDR'`). |
+| `expected_gross_idr` | Decimal(18, 2) | Ya | Nilai kotor harapan dalam rupiah (`original_amount * applied_reference_fx_rate`). |
+| `contracted_fee_rate` | Decimal(6, 4) | Ya | Tarif potongan biaya admin sesuai kontrak metode pembayaran/gateway. |
+| `contracted_fee_idr` | Decimal(18, 2) | Ya | Potongan biaya admin harapan dalam rupiah. |
+| `expected_net_idr` | Decimal(18, 2) | Ya | Nilai bersih harapan yang semestinya diterima (`expected_gross_idr - contracted_fee_idr`). |
+
+### B. Snapshot Riwayat Status (`snap_transaction_status` — SCD Type 2 Table)
+Merekam seluruh perubahan status transaksi dari `stg_webhooks` menggunakan strategi stempel waktu (`timestamp` strategy pada kolom `event_timestamp`).
+
+| Nama Kolom | Tipe Data | Wajib (Not Null) | Keterangan & Aturan Validasi |
+| :--- | :--- | :---: | :--- |
+| `transaction_id` | String | Ya | Kunci unik bisnis transaksi yang dilacak perubahannya. |
+| `event_id` | String | Ya | Identitas log webhook pemicu perubahan status. |
+| `event_status` | String | Ya | Status transaksi pada versi rekaman tersebut. |
+| `amount` | Decimal(18, 2) | Ya | Nominal transaksi asli. |
+| `currency` | String | Ya | Kode mata uang transaksi. |
+| `gateway_name` | String | Ya | Penyedia payment gateway. |
+| `payment_method` | String | Ya | Metode pembayaran pelanggan. |
+| `event_timestamp` | Timestamp | Ya | Kolom penanda waktu pembaruan status (`updated_at`). |
+| `dbt_scd_id` | String | Ya | Kunci unik versi baris otomatis dari dbt (`unique`, `not_null`). |
+| `dbt_updated_at` | Timestamp | Ya | Stempel waktu pencatatan snapshot. |
+| `dbt_valid_from` | Timestamp | Ya | Waktu mulai berlakunya status transaksi tersebut. |
+| `dbt_valid_to` | Timestamp | Tidak | Waktu berakhirnya status (`NULL` menandakan baris status aktif terkini). |
+
+### C. Tabel Fakta Rekonsiliasi Utama (`fct_reconciliation` — Gold Delta Table)
+Hasil penggabungan penuh dua arah (*Full Outer Join*) antara `int_fx_converted` dan `stg_bank_settlements` berdasarkan `transaction_id`.
+
+| Nama Kolom | Tipe Data | Wajib (Not Null) | Keterangan & Aturan Validasi |
+| :--- | :--- | :---: | :--- |
+| `transaction_id` | String | Ya | Kunci utama gabungan (`COALESCE(internal.transaction_id, bank.transaction_id)`, `unique`, `not_null`). |
+| `event_id` | String | Tidak | Kunci log internal (`NULL` hanya jika status `MISSING_IN_INTERNAL`). |
+| `settlement_id` | String | Tidak | Kunci mutasi bank (`NULL` hanya jika status `UNSETTLED_INTERNAL`). |
+| `user_id` | String | Tidak | Identitas pelanggan dari sistem internal. |
+| `reference_id` | String | Tidak | Nomor referensi invoice dari sistem internal. |
+| `gateway_name` | String | Tidak | Penyedia gateway pembayaran. |
+| `payment_method` | String | Tidak | Metode pembayaran pelanggan. |
+| `bank_name` | String | Tidak | Nama bank mitra pencairan dana (`BCA`, `MANDIRI`, dll.). |
+| `internal_status` | String | Tidak | Status akhir di aplikasi internal (`pending`, `success`, `failed`, `cancelled`). |
+| `event_timestamp` | Timestamp | Tidak | Waktu peristiwa internal (`UTC`). |
+| `transaction_date` | Date | Tidak | Tanggal transaksi menurut catatan bank. |
+| `settlement_date` | Date | Tidak | Tanggal dana riil cair ke rekening perusahaan. |
+| `settlement_lag_days` | Integer | Tidak | Selisih hari pencairan (`DATEDIFF(settlement_date, COALESCE(event_date, transaction_date))`). |
+| `source_currency` | String | Tidak | Mata uang transaksi awal (`IDR`, `USD`, `SGD`, `EUR`). |
+| `original_amount` | Decimal(18, 2) | Tidak | Nominal awal dalam mata uang sumber. |
+| `reference_fx_rate` | Decimal(12, 4) | Tidak | Kurs acuan harian dari tabel referensi `fx_rates`. |
+| `bank_applied_fx_rate` | Decimal(12, 4) | Tidak | Kurs aktual yang diterapkan bank mitra saat pencairan. |
+| `expected_gross_idr` | Decimal(18, 2) | Tidak | Nilai kotor harapan dalam rupiah. |
+| `contracted_fee_idr` | Decimal(18, 2) | Tidak | Potongan biaya admin harapan sesuai kontrak. |
+| `expected_net_idr` | Decimal(18, 2) | Tidak | Nilai bersih harapan dalam rupiah. |
+| `bank_gross_amount_idr` | Decimal(18, 2) | Tidak | Nilai kotor tercatat di mutasi bank. |
+| `bank_fee_amount_idr` | Decimal(18, 2) | Tidak | Potongan biaya MDR/admin aktual di mutasi bank. |
+| `bank_net_settled_idr` | Decimal(18, 2) | Tidak | Nilai bersih riil masuk ke rekening perusahaan. |
+| `variance_idr` | Decimal(18, 2) | Ya | Selisih absolut rupiah (`ABS(COALESCE(expected_net_idr, 0) - COALESCE(bank_net_settled_idr, 0))`, wajib `>= 0`). |
+| `variance_pct` | Decimal(10, 4) | Tidak | Persentase selisih terhadap `expected_net_idr` (`NULL` jika `expected_net_idr` kosong/nol). |
+| `applicable_tolerance_pct` | Decimal(6, 4) | Ya | Ambang batas toleransi yang berlaku (`0.0500` untuk domestik `IDR` vs `1.0000` untuk lintas negara). |
+| `reconciliation_status` | String | Ya | Wajib salah satu dari 6 nilai: `EXACT_MATCH`, `MATCHED_WITHIN_THRESHOLD`, `AMOUNT_MISMATCH`, `UNSETTLED_INTERNAL`, `MISSING_IN_INTERNAL`, `STATUS_MISMATCH`. |
+| `is_discrepancy` | Boolean | Ya | Penanda anomali (`TRUE` jika status bukan `EXACT_MATCH` dan bukan `MATCHED_WITHIN_THRESHOLD`). |
+| `reconciled_at` | Timestamp | Ya | Waktu eksekusi pemrosesan dbt. |
+
+### D. Tabel Khusus Audit Selisih (`fct_discrepancy_audit` — Gold Delta Table)
+Menyaring baris dari `fct_reconciliation` yang memiliki `is_discrepancy = TRUE` untuk investigasi operasional tim keuangan.
+
+| Nama Kolom | Tipe Data | Wajib (Not Null) | Keterangan & Aturan Validasi |
+| :--- | :--- | :---: | :--- |
+| `transaction_id` | String | Ya | Kunci unik transaksi bermasalah (`unique`, `not_null`). |
+| `event_id` | String | Tidak | Kunci log webhook internal (jika tersedia). |
+| `settlement_id` | String | Tidak | Kunci mutasi bank (jika tersedia). |
+| `gateway_name` | String | Tidak | Penyedia gateway pembayaran. |
+| `bank_name` | String | Tidak | Bank mitra pencairan dana. |
+| `reconciliation_status` | String | Ya | Wajib salah satu dari 4 status bermasalah: `AMOUNT_MISMATCH`, `UNSETTLED_INTERNAL`, `MISSING_IN_INTERNAL`, `STATUS_MISMATCH`. |
+| `discrepancy_severity` | String | Ya | Tingkat prioritas audit: `CRITICAL` (`STATUS_MISMATCH`, `MISSING_IN_INTERNAL`), `HIGH` (`AMOUNT_MISMATCH`), `MEDIUM` (`UNSETTLED_INTERNAL` $> 3$ hari), `LOW` (`UNSETTLED_INTERNAL` $\le 3$ hari). |
+| `aging_bucket` | String | Ya | Klasifikasi umur keterlambatan: `0-3_DAYS_LATE_ARRIVING`, `OVER_3_DAYS_OVERDUE`, `SETTLED_WITH_ANOMALY`, `UNTRACKED_IN_INTERNAL`. |
+| `days_outstanding` | Integer | Ya | Jumlah hari keterlambatan atau umur transaksi sejak tanggal kejadian (`>= 0`). |
+| `expected_net_idr` | Decimal(18, 2) | Tidak | Nilai bersih harapan menurut sistem internal. |
+| `bank_net_settled_idr` | Decimal(18, 2) | Tidak | Nilai bersih tercatat di mutasi bank. |
+| `variance_idr` | Decimal(18, 2) | Ya | Selisih nominal rupiah yang wajib diaudit (`>= 0`). |
+| `variance_pct` | Decimal(10, 4) | Tidak | Persentase selisih terhadap ekspektasi. |
+| `audit_action_hint` | String | Ya | Panduan tindakan investigasi bagi tim keuangan. |
+| `reconciled_at` | Timestamp | Ya | Waktu eksekusi audit dbt. |
+
+### E. Gerbang Pengujian Kontrak TDD Hilir (`_marts_schema.yml` & `dbt_recon/tests/`)
+Sebelum model *Marts* dianggap selesai, seluruh kontrak uji berikut wajib lulus pada eksekusi `dbt build`:
+1. **Uji Skema Generik (`_marts_schema.yml`):**
+   * `unique` dan `not_null` pada `transaction_id` di `fct_reconciliation` serta `fct_discrepancy_audit`.
+   * `accepted_values` pada `reconciliation_status` di `fct_reconciliation` (6 status resmi) dan di `fct_discrepancy_audit` (4 status bermasalah).
+   * `accepted_values` pada `discrepancy_severity` (`CRITICAL`, `HIGH`, `MEDIUM`, `LOW`) dan `aging_bucket`.
+   * `not_null` pada `variance_idr`, `is_discrepancy`, dan `reconciled_at`.
+2. **Uji Tunggal SQL Kustom (`dbt_recon/tests/`):**
+   * `assert_non_negative_variance.sql`: Memastikan tidak ada baris pada `fct_reconciliation` yang memiliki `variance_idr < 0`.
+   * `assert_discrepancy_audit_completeness.sql`: Memastikan setiap baris pada `fct_reconciliation` dengan `is_discrepancy = TRUE` tercatat tepat satu kali di `fct_discrepancy_audit` tanpa kebocoran status cocok (`EXACT_MATCH` / `MATCHED_WITHIN_THRESHOLD`).

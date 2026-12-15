@@ -43,37 +43,42 @@ flowchart TD
         B_FX["raw/fx_rates/<br/>Raw FX CSV"]
     end
 
-    subgraph Silver["3. Silver Tier (PySpark Ingestion & Cleansing)"]
-        PY_CLEAN["PySpark Processing Engine<br/>• Schema Validation & Flattening<br/>• Window-based Deduplication<br/>• Idempotent State Resolution"]
-        DLQ["quarantine_webhooks (DLQ)<br/>• Malformed JSON<br/>• Missing Business ID<br/>• Negative / Zero Amount"]
-        S_WH["silver.stg_webhooks (Delta)"]
-        S_BS["silver.stg_settlements (Delta)"]
-        S_FX["silver.stg_fx_rates (Delta)"]
+    subgraph Silver["3. Silver Tier (PySpark Structured Streaming & Delta Lake)"]
+        PY_WH["bronze_to_silver_webhooks<br/>• JSON Flattening & Casting<br/>• Window Dedup & Delta MERGE"]
+        PY_BS["bronze_to_silver_settlements<br/>• CSV Cleansing & Casting<br/>• Window Dedup & Delta MERGE"]
+        DLQ["Quarantine Delta Tables (DLQ)<br/>• quarantine_webhooks<br/>• quarantine_settlements"]
+        S_WH["workspace.payment_recon.silver_webhooks"]
+        S_BS["workspace.payment_recon.silver_settlements"]
+        S_FX["dbt seed: fx_rates<br/>(IDR / USD / SGD / EUR)"]
     end
 
-    subgraph Gold["4. Gold Tier (dbt Semantic & Mart Modeling)"]
-        DBT_INT["Intermediate Models<br/>• Multi-Currency Conversion<br/>• Contracted Fee Calculation<br/>• SCD Type 2 Status Tracking"]
-        FCT_RECON["fct_reconciliation<br/>• EXACT_MATCH<br/>• MATCHED_WITHIN_THRESHOLD"]
-        FCT_AUDIT["fct_discrepancy_audit<br/>• AMOUNT_MISMATCH<br/>• UNSETTLED_INTERNAL<br/>• MISSING_IN_INTERNAL (Ghost)<br/>• STATUS_MISMATCH (Zombie)"]
+    subgraph Gold["4. Gold Tier (dbt-databricks & Unity Catalog)"]
+        DBT_STG["Staging Views<br/>• stg_webhooks<br/>• stg_bank_settlements"]
+        DBT_INT["Intermediate & SCD Type 2<br/>• int_fx_converted<br/>• snap_transaction_status"]
+        FCT_RECON["fct_reconciliation (Delta)<br/>• 6 Business Statuses<br/>• Dynamic Domestic & FX Tolerance"]
+        FCT_AUDIT["fct_discrepancy_audit (Delta)<br/>• Severity & Aging Buckets<br/>• Financial Audit Hints"]
     end
 
     WH -->|Boto3 / Volumes| B_WH
     BS -->|Boto3 / Volumes| B_BS
-    FX -->|Boto3 / Volumes| B_FX
+    FX -->|dbt seed| S_FX
 
-    B_WH --> PY_CLEAN
-    B_BS --> S_BS
-    B_FX --> S_FX
+    B_WH --> PY_WH
+    B_BS --> PY_BS
 
-    PY_CLEAN -->|Malformed / Invalid| DLQ
-    PY_CLEAN -->|Valid Transactions| S_WH
+    PY_WH -->|Invalid| DLQ
+    PY_BS -->|Invalid| DLQ
+    PY_WH -->|Valid| S_WH
+    PY_BS -->|Valid| S_BS
 
-    S_WH --> DBT_INT
-    S_BS --> DBT_INT
+    S_WH --> DBT_STG
+    S_BS --> DBT_STG
+    DBT_STG --> DBT_INT
     S_FX --> DBT_INT
 
     DBT_INT --> FCT_RECON
-    DBT_INT --> FCT_AUDIT
+    DBT_STG --> FCT_RECON
+    FCT_RECON --> FCT_AUDIT
 ```
 
 ### Medallion Tier Responsibilities
@@ -209,43 +214,56 @@ $$\text{Variance Percentage} = \frac{\text{Variance IDR}}{\text{Expected Net IDR
 Payment-gateway-Settlement-reconciliation-engine/
 ├── .github/
 │   └── workflows/
-│       └── ci.yml                           # Automated Ruff lint/format, Java 17 Pytest, & Semantic Release
+│       └── ci.yml                              # Automated Ruff lint/format, Java 17 Pytest, & Semantic Release
 ├── airflow/
-│   └── dags/                                # Airflow orchestration DAGs (scaffold)
-├── dbt_recon/                               # dbt analytics transformation project (scaffold)
-│   └── models/
-│       ├── staging/                         # Planned Silver Delta staging models
-│       ├── intermediatte/                   # Planned currency conversion & intermediate models
-│       └── marts/                           # Planned star schema marts (fct_reconciliation, fct_discrepancy_audit)
+│   ├── dags/
+│   │   └── recon_pipelines.py                  # Daily Airflow 3 DAG (Bronze -> Silver parallel -> UC Sync -> dbt build)
+│   ├── .env.example                            # Airflow Docker Compose interpolation variable template
+│   ├── docker-compose.yaml                     # Airflow 3 LocalExecutor + Postgres 16 + live repo mounts
+│   └── dockerfile                              # Custom Airflow 3.4.1 image (Java 21, PySpark, Delta, dbt-databricks)
+├── dbt_recon/                                  # dbt-databricks Silver-to-Gold transformation project
+│   ├── dbt_project.yml                         # Project paths, materializations, & seed column types
+│   ├── profiles.yml.example                    # Non-secret Databricks SQL Warehouse profile template
+│   ├── models/
+│   │   ├── staging/                            # _sources.yml, _staging_schema.yml, stg_webhooks, stg_bank_settlements
+│   │   ├── intermediate/                       # _intermediate_schema.yml, int_fx_converted
+│   │   └── marts/                              # fct_reconciliation, fct_discrepancy_audit, & _marts_schema.yml (stub)
+│   ├── seeds/                                  # fx_rates.csv (daily IDR/USD/SGD/EUR rates) & _seeds.yml
+│   ├── snapshots/                              # snap_transaction_status.yml (SCD Type 2 timestamp strategy)
+│   └── tests/                                  # Singular SQL tests (assert_non_negative_variance, assert_discrepancy_audit_completeness)
 ├── docs/
-│   └── Data Contract & Business Rules.md    # Authoritative data contracts & SLA specifications
+│   └── Data Contract & Business Rules.md       # Authoritative Bronze/Silver/Gold data contracts & SLA specifications
 ├── scripts/
-│   └── smoke_test_ingestion.py              # Live Bronze upload verification (MinIO S3A / Databricks Volumes)
+│   └── smoke_test_ingestion.py                 # Live Bronze upload verification (MinIO S3A / Databricks Volumes)
 ├── src/
-│   ├── data_gen/                            # Synthetic two-speed data generators with anomalies
-│   │   ├── settlement_bank_csv_gen.py       # Lazy stream & batch bank settlement CSV generator
-│   │   └── webhook_json_gen.py              # Lazy stream & batch nested webhook JSON generator
-│   ├── ingestion/                           # Object storage integration layer
-│   │   └── storage_uploader.py              # S3A / MinIO & Databricks Volumes uploader with retry backoff & rate limit
-│   ├── payment_recon/                       # Core engine package
-│   │   ├── config.py                        # Environment switch (local vs databricks) & path resolver
-│   │   └── spark_session.py                 # SparkSession factory (Delta Lake + MinIO S3A)
-│   └── spark_jobs/                          # Bronze orchestration & Silver PySpark transformations
-│       ├── bronze_to_silver_webhooks.py     # Webhook flattening, DLQ quarantine, dedup, & Delta MERGE upsert
-│       └── gen_and_ingestion_runner.py      # Daily & date-range Bronze ingestion runner with pending buffer
-├── tests/                                   # Pytest test suite (automated via GitHub Actions CI)
-│   ├── conftest.py                          # Session-scoped SparkSession fixture (Delta + S3A)
-│   ├── test_config.py                       # Environment configuration & path resolver tests
-│   ├── test_smoke_test_ingestion.py         # Smoke test orchestration assertions (spec-validated mocks)
-│   ├── test_spark_session.py                # SparkSession factory & mode validation tests
-│   ├── test_generator/                      # Lazy stream, batch, and anomaly injection tests
-│   ├── test_ingestion/                      # Uploader, retry backoff, and rate-limiter tests
+│   ├── data_gen/                               # Synthetic two-speed data generators with anomalies
+│   │   ├── settlement_bank_csv_gen.py          # Lazy stream & batch bank settlement CSV generator
+│   │   └── webhook_json_gen.py                 # Lazy stream & batch nested webhook JSON generator
+│   ├── ingestion/                              # Object storage integration layer
+│   │   └── storage_uploader.py                 # S3A / MinIO & Databricks Volumes uploader with retry backoff & rate limit
+│   ├── payment_recon/                          # Core engine package
+│   │   ├── config.py                           # Environment switch (local vs databricks) & 9-path storage resolver
+│   │   └── spark_session.py                    # SparkSession factory (Delta Lake + MinIO S3A)
+│   └── spark_jobs/                             # Bronze orchestration & Silver PySpark streaming jobs
+│       ├── bronze_to_silver_settlements.py     # Settlement CSV cleansing, DLQ, dedup, Delta MERGE, & streaming runner
+│       ├── bronze_to_silver_webhooks.py        # Webhook flattening, DLQ, dedup, Delta MERGE, & streaming runner
+│       └── gen_and_ingestion_runner.py         # Daily & date-range Bronze ingestion runner with pending buffer
+├── tests/                                      # Pytest test suite (automated via GitHub Actions CI)
+│   ├── conftest.py                             # Session-scoped SparkSession fixture (Delta + S3A)
+│   ├── test_config.py                          # Environment configuration & path resolver tests
+│   ├── test_dag_integrity.py                   # Airflow 3 DAG syntax, determinism, topology, & retry integrity tests
+│   ├── test_smoke_test_ingestion.py            # Smoke test orchestration assertions (spec-validated mocks)
+│   ├── test_spark_session.py                   # SparkSession factory & mode validation tests
+│   ├── test_generator/                         # Lazy stream, batch, and anomaly injection tests
+│   ├── test_ingestion/                         # Uploader, retry backoff, and rate-limiter tests
 │   └── test_spark_jobs/
-│       ├── test_bronze_to_silver_webhooks.py # Flattening, DLQ, dedup, & Delta Lake MERGE tests
-│       └── test_gen_and_ingestion_runner.py # Daily/date-range runner & pending buffer tests
-├── docker-compose.yml                       # Local MinIO S3-compatible storage container
-├── pyproject.toml                           # uv project configuration, dependencies, and tools
-└── README.md                                # Project documentation
+│       ├── test_bronze_to_silver_settlements.py # Settlement cleansing, DLQ, dedup, MERGE, & streaming E2E tests
+│       ├── test_bronze_to_silver_webhooks.py    # Webhook flattening, DLQ, dedup, MERGE, & streaming E2E tests
+│       └── test_gen_and_ingestion_runner.py     # Daily/date-range runner & pending buffer tests
+├── .dockerignore                               # Excludes local secrets, venv, and runtime caches from Docker builds
+├── docker-compose.yml                          # Local MinIO S3-compatible storage container
+├── pyproject.toml                              # uv project configuration, dependencies, and tools
+└── README.md                                   # Project documentation
 ```
 
 ---
@@ -296,6 +314,19 @@ This project demonstrates production-grade software engineering practices:
    * Access MinIO Web Console: [http://localhost:9001](http://localhost:9001)
    * S3 API Endpoint: `http://localhost:9000`
 
+5. **Start Apache Airflow 3 (Docker Compose):**
+   ```bash
+   cp airflow/.env.example airflow/.env
+   docker compose -f airflow/docker-compose.yaml up -d --build
+   ```
+   * Access Airflow UI: [http://localhost:8080](http://localhost:8080) (default credentials: `airflow` / `airflow`)
+
+6. **Run dbt transformations & contract tests (Databricks SQL Warehouse):**
+   ```bash
+   cp dbt_recon/profiles.yml.example ~/.dbt/profiles.yml
+   uv run dbt build --project-dir dbt_recon
+   ```
+
 ---
 
 ## 10. Running Synthetic Data Generators & Tests
@@ -318,11 +349,11 @@ Execute the automated test suite across environment configuration, synthetic gen
 # Run all unit tests
 uv run pytest -v
 
-# Run fast non-Spark unit tests
-uv run pytest tests/test_config.py tests/test_generator tests/test_ingestion tests/test_smoke_test_ingestion.py tests/test_spark_jobs/test_gen_and_ingestion_runner.py -v
+# Run fast non-Spark unit tests (including Airflow DAG integrity)
+uv run pytest tests/test_config.py tests/test_dag_integrity.py tests/test_generator tests/test_ingestion tests/test_smoke_test_ingestion.py tests/test_spark_jobs/test_gen_and_ingestion_runner.py -v
 
 # Run local PySpark & Delta Lake tests (Windows PowerShell)
-$env:SPARK_LOCAL_IP="127.0.0.1"; uv run pytest tests/test_spark_jobs/test_bronze_to_silver_webhooks.py tests/test_spark_session.py -v
+$env:SPARK_LOCAL_IP="127.0.0.1"; uv run pytest tests/test_spark_jobs/test_bronze_to_silver_webhooks.py tests/test_spark_jobs/test_bronze_to_silver_settlements.py tests/test_spark_session.py -v
 ```
 
 ### Run Smoke Tests
@@ -362,21 +393,24 @@ uv run ruff format .
   - [x] Dual-target storage uploader (`storage_uploader.py`) for MinIO S3A and Databricks Unity Catalog Volumes with exponential backoff retry (`retry_with_backoff`) & thread-safe throttling (`rate_limit`).
   - [x] Daily & date-range Bronze ingestion runner (`gen_and_ingestion_runner.py`) with Hive-style partitioning and late-arrival pending buffer.
   - [x] Unit test suites (`test_generator/`, `test_ingestion/`, `test_smoke_test_ingestion.py`, `test_gen_and_ingestion_runner.py`) and live connectivity smoke test (`scripts/smoke_test_ingestion.py`).
-- [ ] **Phase 3: Upstream PySpark Bronze-to-Silver Pipeline (In Progress)**
+- [x] **Phase 3: Upstream PySpark Bronze-to-Silver Pipeline**
   - [x] Pure PySpark JSON schema flattening & type casting (`flatten_and_cast_webhooks` in `bronze_to_silver_webhooks.py`).
-  - [x] Dead-Letter Queue (DLQ) quarantine routing (`quarantine_invalid_webhooks` with `MALFORMED_JSON`, `MISSING_TRANSACTION_ID`, `INVALID_AMOUNT`, `ZERO_AMOUNT`, `MINUS_AMOUNT`, `MISSING_TIMESTAMP`, `INVALID_CURRENCY`, `INVALID_ID`).
-  - [x] Windowed state deduplication (`deduplicate_webhooks`: `event_id` dedup + `ROW_NUMBER()` by `timestamp DESC, event_id DESC`).
-  - [x] Idempotent Silver Delta Lake upsert (`upsert_webhooks_to_silver_delta` via `MERGE INTO` on `transaction_id` with `source.timestamp >= target.timestamp` guard).
-  - [x] Local PySpark & Delta Lake unit tests (`tests/test_spark_jobs/test_bronze_to_silver_webhooks.py`).
-  - [ ] End-to-end webhooks runner (`run_webhooks_bronze_to_silver` with checkpointing & watermarking) and `bronze_to_silver_settlements.py`.
-- [ ] **Phase 4: Downstream dbt Silver-to-Gold Semantic Modeling**
-  - [ ] Staging models for Silver Delta tables (`stg_webhooks`, `stg_bank_settlements`).
-  - [ ] Multi-currency conversion intermediate layer (`int_fx_converted`).
-  - [ ] Reconciliation fact mart (`fct_reconciliation`) and discrepancy audit mart (`fct_discrepancy_audit`).
-  - [ ] SCD Type 2 status snapshot tracking (`snap_transaction_status`).
-- [ ] **Phase 5: Orchestration, Idempotency & Backfill Proof**
-  - [ ] Apache Airflow DAG orchestrating Generator → PySpark Job → `dbt build`.
-  - [ ] Idempotency proof: multi-run backfill verification demonstrating zero ledger duplication.
+  - [x] Dead-Letter Queue (DLQ) quarantine routing (`quarantine_invalid_webhooks` & `quarantine_invalid_settlements`).
+  - [x] Windowed state deduplication (`deduplicate_webhooks` & `deduplicate_settlements`).
+  - [x] Idempotent Silver Delta Lake upserts (`upsert_webhooks_to_silver_delta` & `upsert_settlements_to_silver_delta`).
+  - [x] Structured Streaming runners (`run_webhooks_bronze_to_silver` & `run_settlements_bronze_to_silver`) with incremental checkpointing and watermarking.
+  - [x] Local PySpark & Delta Lake unit/E2E tests (`test_bronze_to_silver_webhooks.py`, `test_bronze_to_silver_settlements.py`) and Databricks Cloud Silver validation.
+- [x] **Phase 4: Downstream dbt Silver-to-Gold Semantic Modeling**
+  - [x] Unity Catalog Managed Silver source contracts (`_sources.yml`) and FX reference seed (`seeds/fx_rates.csv`).
+  - [x] Staging views and schema tests (`stg_webhooks`, `stg_bank_settlements`, `_staging_schema.yml`).
+  - [x] Multi-currency conversion intermediate layer (`int_fx_converted`, `_intermediate_schema.yml`).
+  - [x] SCD Type 2 status snapshot tracking (`snapshots/snap_transaction_status.yml`).
+  - [x] Reconciliation fact mart (`fct_reconciliation`), discrepancy audit mart (`fct_discrepancy_audit`), and custom singular SQL tests (`assert_non_negative_variance.sql`, `assert_discrepancy_audit_completeness.sql`).
+- [ ] **Phase 5: Orchestration, Idempotency & Backfill Proof (In Progress)**
+  - [x] Custom Airflow 3 Docker image & Compose stack (`airflow/dockerfile`, `airflow/docker-compose.yaml`).
+  - [x] Apache Airflow DAG (`airflow/dags/recon_pipelines.py`) orchestrating Generator → Parallel Silver PySpark Jobs → Unity Catalog Sync → `dbt build`.
+  - [x] DAG integrity unit tests (`tests/test_dag_integrity.py`).
+  - [ ] Live end-to-end Airflow UI execution & multi-run idempotent backfill proof.
 
 ---
 
