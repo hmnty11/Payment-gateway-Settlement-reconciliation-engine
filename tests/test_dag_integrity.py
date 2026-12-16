@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import ast
+import importlib.util
 import re
 import sys
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING
-from unittest.mock import MagicMock
+from typing import TYPE_CHECKING, Any
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -208,12 +210,19 @@ def test_recon_dag_tasks_inherit_retry_policy(recon_dag: DAG, task_id: str) -> N
     assert task.max_retry_delay >= task.retry_delay
 
 
+def _load_recon_dag_module() -> Any:
+    """Load ``airflow/dags/recon_pipelines.py`` directly as a module for unit testing."""
+    spec = importlib.util.spec_from_file_location("recon_dag_mod", RECON_DAG_FILE)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
 @POSIX_ONLY
 def test_execute_databricks_sql_polls_pending_until_succeeded() -> None:
     """Verify _execute_databricks_sql polls cold PENDING warehouse responses until SUCCEEDED."""
     # Arrange
-    import importlib.util
-
     from databricks.sdk import WorkspaceClient
     from databricks.sdk.service.sql import (
         ResultData,
@@ -223,10 +232,7 @@ def test_execute_databricks_sql_polls_pending_until_succeeded() -> None:
         StatementStatus,
     )
 
-    spec = importlib.util.spec_from_file_location("recon_dag_mod", RECON_DAG_FILE)
-    assert spec and spec.loader
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+    mod = _load_recon_dag_module()
 
     ws = MagicMock(spec=WorkspaceClient)
     ws.statement_execution = MagicMock(spec=StatementExecutionAPI)
@@ -254,3 +260,68 @@ def test_execute_databricks_sql_polls_pending_until_succeeded() -> None:
     # Assert
     assert count == 42
     ws.statement_execution.get_statement.assert_called_once_with("stmt-1")
+
+
+@POSIX_ONLY
+@pytest.mark.parametrize("task_id", ["webhooks_silver", "settlements_silver"])
+def test_recon_dag_spark_tasks_use_single_slot_pool(
+    recon_dag: DAG, task_id: str
+) -> None:
+    """Verify local Spark tasks share the single-slot spark_local pool."""
+    task = recon_dag.get_task(task_id)
+    assert task.pool == "spark_local"
+
+
+@POSIX_ONLY
+def test_partition_subpath_formats_hive_partition_date() -> None:
+    """Verify _partition_subpath formats YYYY-MM-DD into Hive partition subpath."""
+    mod = _load_recon_dag_module()
+
+    assert mod._partition_subpath("2026-04-02") == "year=2026/month=04/day=02"
+
+
+@POSIX_ONLY
+@pytest.mark.parametrize("bad_date", ["2026/04/02", "2026-13-45"])
+def test_partition_subpath_rejects_invalid_date(bad_date: str) -> None:
+    """Verify _partition_subpath raises ValueError on malformed ISO dates."""
+    mod = _load_recon_dag_module()
+
+    with pytest.raises(ValueError):
+        mod._partition_subpath(bad_date)
+
+
+@POSIX_ONLY
+def test_silver_tasks_scope_bronze_and_checkpoint_paths(recon_dag: DAG) -> None:
+    """Verify Silver tasks scope bronze/checkpoint paths by date while keeping table roots."""
+    fake_spark = MagicMock()
+    wh_task = recon_dag.get_task("webhooks_silver")
+    st_task = recon_dag.get_task("settlements_silver")
+    dag_module = sys.modules[wh_task.python_callable.__module__]
+
+    @contextmanager
+    def _fake_managed_spark():
+        yield fake_spark
+
+    with (
+        patch.object(dag_module, "_managed_spark", _fake_managed_spark),
+        patch(
+            "spark_jobs.bronze_to_silver_webhooks.run_webhooks_bronze_to_silver"
+        ) as mock_wh,
+        patch(
+            "spark_jobs.bronze_to_silver_settlements.run_settlements_bronze_to_silver"
+        ) as mock_st,
+    ):
+        wh_task.python_callable("2026-04-02")
+        st_task.python_callable("2026-04-02")
+
+    wh_kwargs = mock_wh.call_args.kwargs
+    assert wh_kwargs["bronze_path"].endswith("/year=2026/month=04/day=02")
+    assert wh_kwargs["checkpoint_path"].endswith("/year=2026/month=04/day=02")
+    assert "year=" not in wh_kwargs["silver_path"]
+    assert "year=" not in wh_kwargs["quarantine_path"]
+
+    st_kwargs = mock_st.call_args.kwargs
+    assert st_kwargs["bronze_path"].endswith("/year=2026/month=04/day=02")
+    assert st_kwargs["checkpoint_path"].endswith("/year=2026/month=04/day=02")
+    assert "year=" not in st_kwargs["silver_path"]
+    assert "year=" not in st_kwargs["quarantine_path"]

@@ -22,6 +22,30 @@ SQL_POLL_INTERVAL_SECONDS: float = 2.0
 SQL_MAX_POLL_ATTEMPTS: int = 60
 UC_SILVER_WEBHOOKS_TABLE: str = "workspace.payment_recon.silver_webhooks"
 UC_SILVER_SETTLEMENTS_TABLE: str = "workspace.payment_recon.silver_settlements"
+SPARK_LOCAL_POOL: str = "spark_local"
+
+
+def _partition_subpath(target_date: str) -> str:
+    """
+    Convert an ISO execution date string into a Hive-style partition subpath.
+
+    Parameters
+    ----------
+    target_date : str
+        Execution date string in ``YYYY-MM-DD`` format.
+
+    Returns
+    -------
+    str
+        Partition subpath formatted as ``year=YYYY/month=MM/day=DD``.
+
+    Raises
+    ------
+    ValueError
+        If ``target_date`` is not a valid ISO ``YYYY-MM-DD`` calendar date.
+    """
+    parsed = date.fromisoformat(target_date)
+    return f"year={parsed:%Y}/month={parsed:%m}/day={parsed:%d}"
 
 
 @contextmanager
@@ -305,7 +329,7 @@ def recon_pipelines() -> None:
 
         return str(context["ds"])
 
-    @task()
+    @task(pool=SPARK_LOCAL_POOL)
     def webhooks_silver(target_date: str) -> str:
         """
         Process Bronze webhook JSON events into the Silver Delta table and DLQ.
@@ -328,17 +352,18 @@ def recon_pipelines() -> None:
         )
         from spark_jobs.bronze_to_silver_webhooks import run_webhooks_bronze_to_silver
 
+        partition = _partition_subpath(target_date)
         with _managed_spark() as spark:
             run_webhooks_bronze_to_silver(
                 spark=spark,
-                bronze_path=BRONZE_WEBHOOKS_PATH,
+                bronze_path=f"{BRONZE_WEBHOOKS_PATH}/{partition}",
                 silver_path=SILVER_WEBHOOKS,
                 quarantine_path=QUARANTINE_WEBHOOKS,
-                checkpoint_path=CHECKPOINTS_WEBHOOKS,
+                checkpoint_path=f"{CHECKPOINTS_WEBHOOKS}/{partition}",
             )
         return f"uploaded webhooks into silver for {target_date}"
 
-    @task()
+    @task(pool=SPARK_LOCAL_POOL)
     def settlements_silver(target_date: str) -> str:
         """
         Process Bronze bank settlement CSV reports into the Silver Delta table and DLQ.
@@ -363,13 +388,14 @@ def recon_pipelines() -> None:
             run_settlements_bronze_to_silver,
         )
 
+        partition = _partition_subpath(target_date)
         with _managed_spark() as spark:
             run_settlements_bronze_to_silver(
                 spark=spark,
-                bronze_path=BRONZE_SETTLEMENTS_PATH,
+                bronze_path=f"{BRONZE_SETTLEMENTS_PATH}/{partition}",
                 silver_path=SILVER_SETTLEMENTS,
                 quarantine_path=QUARANTINE_SETTLEMENTS,
-                checkpoint_path=CHECKPOINTS_SETTLEMENTS,
+                checkpoint_path=f"{CHECKPOINTS_SETTLEMENTS}/{partition}",
             )
         return f"uploaded settlements into silver for {target_date}"
 
