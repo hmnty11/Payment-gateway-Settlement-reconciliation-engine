@@ -47,7 +47,10 @@ x-airflow-common: &airflow-common
     AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg://airflow:airflow@postgres/airflow
     AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
     AIRFLOW__CORE__LOAD_EXAMPLES: "false"
-    AIRFLOW__CORE__PARALLELISM: "4"
+    AIRFLOW__CORE__PARALLELISM: "2"
+    AIRFLOW__API__WORKERS: "1"
+    AIRFLOW__DAG_PROCESSOR__PARSING_PROCESSES: "1"
+    AIRFLOW__DAG_PROCESSOR__MIN_FILE_PROCESS_INTERVAL: "60"
 
     # Konfigurasi komunikasi internal Airflow 3 antara worker task & API Server.
     AIRFLOW__CORE__EXECUTION_API_SERVER_URL: "http://airflow-apiserver:8080/execution/"
@@ -68,8 +71,13 @@ x-airflow-common: &airflow-common
     # bukan ke kontainer MinIO yang berjalan di docker-compose root.
     MINIO_ENDPOINT: http://host.docker.internal:9000
 
-    # Ikat Spark Driver lokal ke loopback kontainer agar tidak gagal resolve hostname.
+    # Ikat Spark Driver lokal ke loopback kontainer agar tidak gagal resolve hostname,
+    # batasi memory & shuffle partitions, dan gunakan pre-baked JARs tanpa Ivy.
     SPARK_LOCAL_IP: "127.0.0.1"
+    SPARK_LOCAL_MASTER: "local[2]"
+    SPARK_DRIVER_MEMORY: "768m"
+    SPARK_SHUFFLE_PARTITIONS: "4"
+    SPARK_PREBAKED_JARS_DIR: /home/airflow/.ivy2.5.2/jars
 
     # Arahkan dbt ke profil non-secret di dalam image (~/.dbt/profiles.yml)
     # serta lokasi folder proyek dbt_recon yang di-mount ke kontainer.
@@ -93,9 +101,8 @@ x-airflow-common: &airflow-common
     - ../dbt_recon:/opt/airflow/dbt_recon
     - ../scripts:/opt/airflow/scripts
     - ../data_sample:/opt/airflow/data_sample
-    # Named volume untuk cache JAR Delta Lake & Hadoop AWS agar PySpark lokal
-    # tidak mengunduh ulang pustaka Java setiap kali kontainer dibuat ulang.
-    - airflow-ivy-cache:/home/airflow/.ivy2
+    # Catatan: JAR Delta Lake & Hadoop AWS S3A sudah di-pre-warm di dalam image
+    # (/home/airflow/.ivy2.5.2), sehingga tidak di-shadow dengan volume kosong.
 
   user: "${AIRFLOW_UID:-50000}:0"
 
@@ -110,6 +117,7 @@ services:
   # ----------------------------------------------------------------------------
   postgres:
     image: postgres:16
+    mem_limit: 512m
     environment:
       POSTGRES_USER: airflow
       POSTGRES_PASSWORD: airflow
@@ -129,6 +137,7 @@ services:
   airflow-apiserver:
     <<: *airflow-common
     command: api-server
+    mem_limit: 1024m
     ports:
       - "8080:8080"
     healthcheck:
@@ -150,6 +159,7 @@ services:
   airflow-scheduler:
     <<: *airflow-common
     command: scheduler
+    mem_limit: 1792m
     healthcheck:
       test:
         [
@@ -172,6 +182,7 @@ services:
   airflow-dag-processor:
     <<: *airflow-common
     command: dag-processor
+    mem_limit: 512m
     healthcheck:
       test:
         [
@@ -193,7 +204,9 @@ services:
   # ----------------------------------------------------------------------------
   airflow-triggerer:
     <<: *airflow-common
+    profiles: ["full"]
     command: triggerer
+    mem_limit: 512m
     healthcheck:
       test:
         [
@@ -215,6 +228,7 @@ services:
   # ----------------------------------------------------------------------------
   airflow-init:
     <<: *airflow-common
+    mem_limit: 1024m
     # Bangun custom image sekali di sini dengan context di root repositori (..)
     # agar Dockerfile dapat menyalin dbt_recon/profiles.yml.example tanpa duplikasi.
     build:
@@ -268,6 +282,8 @@ services:
         echo "Setting ownership of Airflow runtime dirs to ${AIRFLOW_UID:-50000}:0"
         chown -v -R "${AIRFLOW_UID:-50000}:0" /opt/airflow/{logs,dags,plugins,config}
         ls -la /opt/airflow/{logs,dags,plugins,config}
+        echo "Ensuring single-slot spark_local pool exists..."
+        /entrypoint airflow pools set spark_local 1 "Serialize local Spark JVM tasks to prevent OOM"
     # yamllint enable rule:line-length
     environment:
       <<: *airflow-common-env
@@ -283,6 +299,7 @@ services:
   # ----------------------------------------------------------------------------
   airflow-cli:
     <<: *airflow-common
+    mem_limit: 1024m
     profiles:
       - debug
     environment:
@@ -297,6 +314,5 @@ services:
       <<: *airflow-common-depends-on
 
 volumes:
-  # Penyimpanan persisten metadata PostgreSQL & cache JAR Spark/Delta.
+  # Penyimpanan persisten metadata PostgreSQL Airflow.
   postgres-db-volume:
-  airflow-ivy-cache:
