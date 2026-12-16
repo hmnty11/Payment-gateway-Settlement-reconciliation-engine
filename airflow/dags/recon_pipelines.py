@@ -233,9 +233,9 @@ def _execute_databricks_sql(
 
     response = _submit()
     polls = 0
-    while (
-        response.status is not None
-        and response.status.state in (StatementState.PENDING, StatementState.RUNNING)
+    while response.status is not None and response.status.state in (
+        StatementState.PENDING,
+        StatementState.RUNNING,
     ):
         if not response.statement_id or polls >= max_polls:
             raise RuntimeError(
