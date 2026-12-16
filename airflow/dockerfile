@@ -25,6 +25,10 @@ FROM apache/airflow:3.4.1
 # Paket procps menyediakan utilitas proses (`ps`) yang dipakai skrip Spark.
 USER root
 
+# Docker Hardened Image Debian 13 (Trixie) tidak menyertakan perintah `which`,
+# sehingga hook postinst `ca-certificates-java` gagal membuat keystore `cacerts`.
+# Karena itu kita mengisi `/etc/ssl/certs/java/cacerts` secara eksplisit memakai
+# `ca-certificates-java.jar` agar Java/Ivy bisa mengakses Maven Central via HTTPS.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         openjdk-21-jre-headless \
@@ -32,6 +36,10 @@ RUN apt-get update \
         ca-certificates-java \
         procps \
     && update-ca-certificates -f \
+    && find /etc/ssl/certs -type l -name "*.pem" \
+        | sed 's/^/+/' \
+        | java -Xmx64m -jar /usr/share/ca-certificates-java/ca-certificates-java.jar -storepass changeit \
+    && test -s /etc/ssl/certs/java/cacerts \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/* \
     # Buat symlink netral arsitektur (/usr/lib/jvm/java-home) agar JAVA_HOME
@@ -80,11 +88,32 @@ RUN uv pip install --python /home/airflow/.local/bin/python --no-cache \
     "python-dotenv>=1.2.4"
 
 
-RUN /home/airflow/.local/bin/python -c \
-    "from pyspark.sql import SparkSession; \
-    spark = SparkSession.builder \
-        .master('local[1]') \
-        .appName('warm-ivy-cache') \
-        .config('spark.jars.packages', 'io.delta:delta-spark_4.3_2.13:4.5.0,org.apache.hadoop:hadoop-aws:3.5.0,software.amazon.awssdk:bundle:2.57.4') \
-        .getOrCreate(); \
-    spark.stop()"
+# Pre-warm cache JAR Delta Lake & Hadoop AWS S3A di dalam image memakai
+# `configure_spark_with_delta_pip` agar versinya selalu cocok dengan
+# `delta-spark` dan `pyspark` terinstal (selaras dengan `spark_session.py`).
+# Memaksa IPv4 (`preferIPv4Stack=true`), mematikan negative DNS cache JVM,
+# serta menambahkan retry 3x agar gangguan DNS sesaat pada Docker Desktop WSL2
+# (`Host repo1.maven.org not found`) tidak menggagalkan seluruh proses build.
+RUN set -euo pipefail; \
+    export SPARK_LOCAL_IP=127.0.0.1; \
+    export SPARK_SUBMIT_OPTS="-Djava.net.preferIPv4Stack=true -Dsun.net.inetaddr.negative.ttl=0"; \
+    for attempt in 1 2 3; do \
+        echo "[warm-ivy-cache] Attempt ${attempt}/3..."; \
+        if curl -fsSI --ipv4 --max-time 15 https://repo1.maven.org/maven2/ >/dev/null \
+            && /home/airflow/.local/bin/python -c \
+                "from delta import configure_spark_with_delta_pip; \
+                from pyspark.sql import SparkSession; \
+                builder = configure_spark_with_delta_pip( \
+                    SparkSession.builder.master('local[1]').appName('warm-ivy-cache'), \
+                    extra_packages=['org.apache.hadoop:hadoop-aws:3.5.0', 'software.amazon.awssdk:bundle:2.57.4'], \
+                ); \
+                spark = builder.getOrCreate(); \
+                spark.stop()"; then \
+            echo "[warm-ivy-cache] Succeeded on attempt ${attempt}."; \
+            exit 0; \
+        fi; \
+        echo "[warm-ivy-cache] Attempt ${attempt} failed; retrying in $((attempt * 5))s..." >&2; \
+        sleep $((attempt * 5)); \
+    done; \
+    echo "[warm-ivy-cache] Failed after 3 attempts." >&2; \
+    exit 1
