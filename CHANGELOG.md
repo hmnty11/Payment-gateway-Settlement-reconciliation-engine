@@ -2,6 +2,54 @@
 
 <!-- version list -->
 
+## v1.20.0 (2026-12-16)
+
+### Bug Fixes
+
+- **docker**: Configure MinIO networking and restart policy
+  ([`abd377f`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/abd377f2053a1c888d1e5a965d4dee6343550fde))
+
+- **docker**: Pre-warm Ivy JARs and import Java CA certificates in Airflow image
+  ([`7affbc9`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/7affbc974ca6122f2a694622d82a0e0d6ea5ff68))
+
+### Chores
+
+- Reformatted
+  ([`706b790`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/706b790af4d85c0ba62efad3398f12ba0dca3b68))
+
+- Uv.lock sync in version 1.19.0
+  ([`caa9734`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/caa9734df1cbf6755a44a5749d33eea6f4a9c24a))
+
+- **docker**: Add jar maven, ivy5.2, java certificates for airflow
+  ([`537d7cf`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/537d7cf2e660d7fb36df1225ab3a818290c2d814))
+
+### Documentation
+
+- Add NumPy docstrings and sync Data Contract and README with Phase 3-5
+  ([`bdfc1cd`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/bdfc1cd7011e1b3f50de07e8c64c2ab352bb72c5))
+
+### Features
+
+- **airflow**: Complete recon_pipelines DAG with parallel Silver, UC sync, and dbt build
+  ([`374d79a`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/374d79ac054263f543a6a4f03f3fe4c06da793db))
+
+### Performance Improvements
+
+- **airflow**: Serialize local Spark tasks via spark_local pool and scope Bronze partitions
+  ([`dedf7a1`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/dedf7a1a7d15943f4b8fb381af3924cc1ed68c3f))
+
+- **airflow**: Slim Airflow services, add memory limits, and configure spark_local pool
+  ([`a02ff61`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/a02ff61cc6b081708b4a6fd5d3fce2099e4f7a5a))
+
+- **spark**: Tune local SparkSession and load pre-baked JARs without Ivy
+  ([`fab1490`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/fab1490bbaf75956401203c860931de29d7e9cc7))
+
+### Testing
+
+- **airflow**: Add DAG integrity and Databricks SQL helper unit tests
+  ([`e0ca2ae`](https://github.com/hmnty11/Payment-gateway-Settlement-reconciliation-engine/commit/e0ca2aed1ad762e556ec6a414a6a93c03c7635bc))
+
+
 ## v1.19.0 (2026-12-14)
 
 ### Chores
