@@ -1,0 +1,998 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Payment Reconciliation Engine — Obsidian Architecture &amp; Pipeline Diagram</title>
+  <style>
+    :root {
+      color-scheme: dark light;
+      --bg: #09090b;
+      --surface: #111114;
+      --surface-2: #18181d;
+      --hairline: rgba(245, 239, 230, 0.12);
+      --hairline-strong: rgba(226, 183, 120, 0.42);
+      --ink: #f5efe6;
+      --ink-muted: #a69f94;
+      --cream-soft: #eadbc8;
+      --amber: #e2b778;
+      --blue: #528bff;
+      --emerald: #38b28d;
+      --terracotta: #e06350;
+      --shadow: 0 18px 40px rgba(0, 0, 0, 0.55);
+      --dot-color: rgba(245, 239, 230, 0.08);
+      --radius-lg: 8px;
+      --radius-md: 6px;
+      --radius-sm: 4px;
+      --font-sans: "Geist", "Manrope", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+      --font-mono: "Geist Mono", "JetBrains Mono", ui-monospace, "Cascadia Code", Consolas, monospace;
+      scrollbar-color: #3f3d39 #111114;
+    }
+
+    html[data-theme="light"] {
+      --bg: #faf3e7;
+      --surface: #fffcf6;
+      --surface-2: #f2e8d7;
+      --hairline: rgba(20, 19, 17, 0.14);
+      --hairline-strong: rgba(166, 98, 22, 0.42);
+      --ink: #121214;
+      --ink-muted: #5c564d;
+      --cream-soft: #e6d5bc;
+      --amber: #a85d12;
+      --blue: #1d4ed8;
+      --emerald: #13795b;
+      --terracotta: #b83728;
+      --shadow: 0 12px 30px rgba(45, 34, 18, 0.08);
+      --dot-color: rgba(18, 18, 20, 0.08);
+      scrollbar-color: #b7ab98 #faf3e7;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      background-color: var(--bg);
+      background-image: radial-gradient(circle, var(--dot-color) 1px, transparent 1px);
+      background-size: 22px 22px;
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: clamp(0.875rem, 0.85rem + 0.16vw, 0.96rem);
+      line-height: 1.55;
+      min-block-size: 100dvb;
+      transition: background-color 220ms ease, color 220ms ease;
+    }
+
+    .shell {
+      container: shell / inline-size;
+      inline-size: min(1280px, 100% - 2rem);
+      margin-inline: auto;
+      padding-block: 1.5rem 2.75rem;
+      display: grid;
+      gap: 1.25rem;
+    }
+
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      padding: 1.1rem 1.35rem;
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 0.9rem;
+      min-inline-size: 0;
+    }
+
+    .brand-mark {
+      flex: none;
+      display: grid;
+      place-items: center;
+      inline-size: 40px;
+      block-size: 40px;
+      border-radius: var(--radius-md);
+      background: color-mix(in oklab, var(--amber) 14%, var(--surface-2));
+      color: var(--amber);
+      border: 1px solid var(--hairline-strong);
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: clamp(1.05rem, 0.95rem + 0.45vw, 1.32rem);
+      font-weight: 650;
+      letter-spacing: -0.025em;
+    }
+
+    .brand p {
+      margin: 0.15rem 0 0;
+      font-size: 0.82rem;
+      color: var(--ink-muted);
+    }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.55rem;
+    }
+
+    .tablist {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.35rem;
+      background: var(--surface-2);
+      padding: 0.25rem;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--hairline);
+    }
+
+    button {
+      font: inherit;
+      cursor: pointer;
+      border: 1px solid transparent;
+      border-radius: var(--radius-sm);
+      transition: background-color 180ms ease, color 180ms ease, border-color 180ms ease, transform 150ms ease;
+    }
+
+    button:focus-visible {
+      outline: 2px solid var(--amber);
+      outline-offset: 2px;
+    }
+
+    .tab-btn {
+      padding: 0.42rem 0.82rem;
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--ink-muted);
+      background: transparent;
+    }
+
+    .tab-btn[aria-selected="true"] {
+      background: var(--amber);
+      color: #09090b;
+    }
+
+    .tab-btn:hover:not([aria-selected="true"]) {
+      color: var(--ink);
+      background: color-mix(in oklab, var(--amber) 12%, transparent);
+    }
+
+    .theme-btn {
+      padding: 0.42rem 0.78rem;
+      font-size: 0.8rem;
+      font-weight: 600;
+      background: var(--surface-2);
+      color: var(--ink);
+      border-color: var(--hairline);
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+    }
+
+    .theme-btn:hover {
+      border-color: var(--amber);
+    }
+
+    .workspace {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 1.25rem;
+      align-items: start;
+    }
+
+    @container shell (inline-size >= 940px) {
+      .workspace {
+        grid-template-columns: minmax(0, 1fr) 335px;
+      }
+    }
+
+    .canvas-panel, .inspector-panel {
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      border-radius: var(--radius-lg);
+      padding: 1.2rem;
+      box-shadow: var(--shadow);
+      min-inline-size: 0;
+    }
+
+    .panel-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 0.5rem;
+      padding-block-end: 0.85rem;
+      margin-block-end: 1rem;
+      border-block-end: 1px solid var(--hairline);
+    }
+
+    .panel-header h2 {
+      margin: 0;
+      font-size: 0.98rem;
+      font-weight: 650;
+      letter-spacing: -0.015em;
+    }
+
+    .panel-header span {
+      font-size: 0.78rem;
+      color: var(--ink-muted);
+    }
+
+    .view {
+      display: none;
+    }
+
+    .view.active {
+      display: grid;
+      gap: 1.15rem;
+    }
+
+    .svg-scroll {
+      overflow-x: auto;
+      background: var(--surface-2);
+      border: 1px solid var(--hairline);
+      border-radius: var(--radius-md);
+      padding: 0.8rem;
+    }
+
+    .svg-scroll svg {
+      display: block;
+      inline-size: 100%;
+      min-inline-size: 720px;
+      block-size: auto;
+    }
+
+    .pulse-path {
+      stroke-dasharray: 8 14;
+      animation: flow-pulse 3.2s linear infinite;
+    }
+
+    @keyframes flow-pulse {
+      from { stroke-dashoffset: 44; }
+      to { stroke-dashoffset: 0; }
+    }
+
+    .lane-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 0.85rem;
+    }
+
+    .lane {
+      background: var(--surface-2);
+      border: 1px solid var(--hairline);
+      border-radius: var(--radius-md);
+      padding: 0.85rem;
+      display: grid;
+      gap: 0.6rem;
+      align-content: start;
+      min-inline-size: 0;
+    }
+
+    .lane-title {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      font-size: 0.74rem;
+      font-weight: 650;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--ink-muted);
+      padding-block-end: 0.45rem;
+      border-block-end: 1px dashed var(--hairline);
+    }
+
+    .node {
+      text-align: start;
+      inline-size: 100%;
+      padding: 0.72rem 0.82rem;
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      border-radius: var(--radius-md);
+      color: var(--ink);
+      display: grid;
+      gap: 0.25rem;
+      min-inline-size: 0;
+    }
+
+    .node:hover {
+      border-color: var(--amber);
+      background: color-mix(in oklab, var(--amber) 6%, var(--surface));
+      transform: translateY(-2px);
+    }
+
+    .node:active {
+      transform: translateY(0);
+    }
+
+    .node.selected {
+      border-color: var(--amber);
+      box-shadow: 0 0 0 2px color-mix(in oklab, var(--amber) 24%, transparent);
+    }
+
+    .node-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.45rem;
+      font-weight: 600;
+      font-size: 0.85rem;
+    }
+
+    .node-sub {
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+      color: var(--ink-muted);
+      overflow-wrap: anywhere;
+    }
+
+    .badge {
+      font-size: 0.69rem;
+      font-weight: 650;
+      padding: 0.14rem 0.46rem;
+      border-radius: var(--radius-sm);
+      white-space: nowrap;
+      border: 1px solid transparent;
+    }
+
+    .badge-amber {
+      background: color-mix(in oklab, var(--amber) 16%, transparent);
+      color: var(--amber);
+      border-color: color-mix(in oklab, var(--amber) 35%, transparent);
+    }
+
+    .badge-blue {
+      background: color-mix(in oklab, var(--blue) 16%, transparent);
+      color: var(--blue);
+      border-color: color-mix(in oklab, var(--blue) 35%, transparent);
+    }
+
+    .badge-emerald {
+      background: color-mix(in oklab, var(--emerald) 16%, transparent);
+      color: var(--emerald);
+      border-color: color-mix(in oklab, var(--emerald) 35%, transparent);
+    }
+
+    .badge-terracotta {
+      background: color-mix(in oklab, var(--terracotta) 16%, transparent);
+      color: var(--terracotta);
+      border-color: color-mix(in oklab, var(--terracotta) 35%, transparent);
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+      gap: 0.75rem;
+    }
+
+    .kpi-card {
+      background: var(--surface-2);
+      border: 1px solid var(--hairline);
+      border-radius: var(--radius-md);
+      padding: 0.85rem 0.95rem;
+      display: grid;
+      gap: 0.2rem;
+    }
+
+    .kpi-label {
+      font-size: 0.76rem;
+      color: var(--ink-muted);
+      font-weight: 600;
+    }
+
+    .kpi-value {
+      font-family: var(--font-mono);
+      font-size: 1.15rem;
+      font-weight: 700;
+      color: var(--amber);
+    }
+
+    .kpi-delta {
+      font-size: 0.74rem;
+      color: var(--emerald);
+      font-weight: 600;
+    }
+
+    .inspector-body {
+      display: grid;
+      gap: 0.85rem;
+    }
+
+    .inspector-title {
+      margin: 0.45rem 0 0;
+      font-size: 1rem;
+      font-weight: 650;
+    }
+
+    .inspector-desc {
+      margin: 0;
+      font-size: 0.84rem;
+      color: var(--ink-muted);
+    }
+
+    .meta-list {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      display: grid;
+      gap: 0.55rem;
+    }
+
+    .meta-item {
+      background: var(--surface-2);
+      border: 1px solid var(--hairline);
+      border-radius: var(--radius-md);
+      padding: 0.58rem 0.72rem;
+      display: grid;
+      gap: 0.16rem;
+    }
+
+    .meta-key {
+      font-size: 0.7rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--ink-muted);
+      font-weight: 700;
+    }
+
+    .meta-val {
+      font-family: var(--font-mono);
+      font-size: 0.77rem;
+      overflow-wrap: anywhere;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        transition: none !important;
+        animation: none !important;
+      }
+    }
+
+    @media (forced-colors: active) {
+      .topbar, .canvas-panel, .inspector-panel, .lane, .node, .kpi-card, .meta-item {
+        border: 1px solid CanvasText;
+      }
+      .node.selected, .tab-btn[aria-selected="true"] {
+        outline: 2px solid Highlight;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2" y="3" width="7" height="7" rx="1"></rect>
+            <rect x="15" y="3" width="7" height="7" rx="1"></rect>
+            <rect x="8.5" y="14" width="7" height="7" rx="1"></rect>
+            <path d="M5.5 10v2a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-2"></path>
+            <path d="M12 12v2"></path>
+          </svg>
+        </div>
+        <div>
+          <h1>Payment Gateway &amp; Settlement Reconciliation Engine</h1>
+          <p>Obsidian Lakehouse Architecture, Hybrid Parity &amp; Airflow 3 / PySpark Telemetry</p>
+        </div>
+      </div>
+
+      <div class="controls">
+        <div class="tablist" role="tablist" aria-label="Architecture views">
+          <button class="tab-btn" role="tab" id="tab-medallion" aria-selected="true" aria-controls="view-medallion" data-view="medallion">Medallion Flow</button>
+          <button class="tab-btn" role="tab" id="tab-parity" aria-selected="false" aria-controls="view-parity" data-view="parity">Env Parity</button>
+          <button class="tab-btn" role="tab" id="tab-airflow" aria-selected="false" aria-controls="view-airflow" data-view="airflow">Airflow &amp; Spark Perf</button>
+        </div>
+        <button class="theme-btn" id="theme-toggle" type="button" aria-label="Toggle Obsidian Dark or Pastel Cream Light theme">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+          </svg>
+          <span id="theme-label">Pastel Cream</span>
+        </button>
+      </div>
+    </header>
+
+    <div class="workspace">
+      <section class="canvas-panel" aria-live="polite">
+        <div id="view-medallion" class="view active" role="tabpanel" aria-labelledby="tab-medallion">
+          <div class="panel-header">
+            <h2>1. End-to-End Medallion Lakehouse Pipeline</h2>
+            <span>Click any node to inspect contracts, deduplication, and source modules</span>
+          </div>
+
+          <div class="svg-scroll" aria-label="Medallion architecture connector flow">
+            <svg viewBox="0 0 920 126" role="img" aria-label="Data pipeline from Sources to Bronze, Silver, and Gold">
+              <defs>
+                <marker id="arrow-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--amber)" />
+                </marker>
+              </defs>
+
+              <rect x="12" y="18" width="188" height="88" rx="6" fill="color-mix(in oklab, var(--blue) 12%, transparent)" stroke="var(--blue)" stroke-width="1.5" />
+              <text x="106" y="48" text-anchor="middle" fill="var(--ink)" font-size="13" font-weight="700">1. Two-Speed Sources</text>
+              <text x="106" y="68" text-anchor="middle" fill="var(--ink-muted)" font-size="12">Webhooks JSON + Bank CSV</text>
+              <text x="106" y="86" text-anchor="middle" fill="var(--ink-muted)" font-size="12">Daily FX Seed Rates</text>
+
+              <line x1="200" y1="62" x2="246" y2="62" stroke="var(--amber)" stroke-width="2" class="pulse-path" marker-end="url(#arrow-amber)" />
+
+              <rect x="250" y="18" width="188" height="88" rx="6" fill="color-mix(in oklab, var(--amber) 12%, transparent)" stroke="var(--amber)" stroke-width="1.5" />
+              <text x="344" y="48" text-anchor="middle" fill="var(--ink)" font-size="13" font-weight="700">2. Bronze (Raw)</text>
+              <text x="344" y="68" text-anchor="middle" fill="var(--ink-muted)" font-size="12">MinIO S3A / UC Volumes</text>
+              <text x="344" y="86" text-anchor="middle" fill="var(--ink-muted)" font-size="12">year=YYYY/month=MM/day=DD</text>
+
+              <line x1="438" y1="62" x2="484" y2="62" stroke="var(--amber)" stroke-width="2" class="pulse-path" marker-end="url(#arrow-amber)" />
+
+              <rect x="488" y="18" width="188" height="88" rx="6" fill="color-mix(in oklab, var(--emerald) 12%, transparent)" stroke="var(--emerald)" stroke-width="1.5" />
+              <text x="582" y="48" text-anchor="middle" fill="var(--ink)" font-size="13" font-weight="700">3. Silver (Delta 4.4)</text>
+              <text x="582" y="68" text-anchor="middle" fill="var(--ink-muted)" font-size="12">Flatten, DLQ, Window Dedup</text>
+              <text x="582" y="86" text-anchor="middle" fill="var(--ink-muted)" font-size="12">Idempotent Delta MERGE</text>
+
+              <line x1="676" y1="62" x2="722" y2="62" stroke="var(--amber)" stroke-width="2" class="pulse-path" marker-end="url(#arrow-amber)" />
+
+              <rect x="726" y="18" width="184" height="88" rx="6" fill="color-mix(in oklab, var(--terracotta) 12%, transparent)" stroke="var(--terracotta)" stroke-width="1.5" />
+              <text x="818" y="48" text-anchor="middle" fill="var(--ink)" font-size="13" font-weight="700">4. Gold (dbt Marts)</text>
+              <text x="818" y="68" text-anchor="middle" fill="var(--ink-muted)" font-size="12">FX Tolerance + SCD2</text>
+              <text x="818" y="86" text-anchor="middle" fill="var(--ink-muted)" font-size="12">fct_reconciliation &amp; Audit</text>
+            </svg>
+          </div>
+
+          <div class="lane-grid">
+            <div class="lane">
+              <div class="lane-title"><span>Sources &amp; Bronze</span><span class="badge badge-amber">Raw</span></div>
+              <button class="node selected" data-node="webhooks_gen">
+                <div class="node-head"><span>Webhook JSON Generator</span><span class="badge badge-blue">Fast-Path</span></div>
+                <span class="node-sub">src/data_gen/webhook_json_gen.py</span>
+              </button>
+              <button class="node" data-node="settlements_gen">
+                <div class="node-head"><span>Bank Settlement CSV Gen</span><span class="badge badge-blue">Slow-Path</span></div>
+                <span class="node-sub">src/data_gen/settlement_bank_csv_gen.py</span>
+              </button>
+              <button class="node" data-node="storage_uploader">
+                <div class="node-head"><span>Resilient Storage Uploader</span><span class="badge badge-amber">Boto3 / UC</span></div>
+                <span class="node-sub">src/ingestion/storage_uploader.py</span>
+              </button>
+            </div>
+
+            <div class="lane">
+              <div class="lane-title"><span>Silver &amp; DLQ</span><span class="badge badge-emerald">Delta 4.4</span></div>
+              <button class="node" data-node="silver_webhooks">
+                <div class="node-head"><span>Silver Webhooks Stream</span><span class="badge badge-emerald">MERGE</span></div>
+                <span class="node-sub">src/spark_jobs/bronze_to_silver_webhooks.py</span>
+              </button>
+              <button class="node" data-node="silver_settlements">
+                <div class="node-head"><span>Silver Settlements Stream</span><span class="badge badge-emerald">MERGE</span></div>
+                <span class="node-sub">src/spark_jobs/bronze_to_silver_settlements.py</span>
+              </button>
+              <button class="node" data-node="dlq_quarantine">
+                <div class="node-head"><span>DLQ Quarantine Tables</span><span class="badge badge-terracotta">Quarantine</span></div>
+                <span class="node-sub">quarantine_webhooks &amp; quarantine_settlements</span>
+              </button>
+            </div>
+
+            <div class="lane">
+              <div class="lane-title"><span>Gold &amp; Audit</span><span class="badge badge-amber">dbt</span></div>
+              <button class="node" data-node="dbt_staging_int">
+                <div class="node-head"><span>Staging &amp; FX Intermediate</span><span class="badge badge-blue">Views + Seed</span></div>
+                <span class="node-sub">stg_webhooks, stg_bank_settlements, int_fx_converted</span>
+              </button>
+              <button class="node" data-node="dbt_snapshot">
+                <div class="node-head"><span>SCD Type 2 Status Snapshot</span><span class="badge badge-amber">Snapshot</span></div>
+                <span class="node-sub">dbt_recon/snapshots/snap_transaction_status.yml</span>
+              </button>
+              <button class="node" data-node="dbt_marts">
+                <div class="node-head"><span>Reconciliation &amp; Audit Marts</span><span class="badge badge-terracotta">6 Statuses</span></div>
+                <span class="node-sub">fct_reconciliation &amp; fct_discrepancy_audit</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div id="view-parity" class="view" role="tabpanel" aria-labelledby="tab-parity">
+          <div class="panel-header">
+            <h2>2. Hybrid Dual-Environment Parity (ENV_MODE Switch)</h2>
+            <span>Single codebase targeting Local MinIO TDD or Databricks Cloud</span>
+          </div>
+          <div class="lane-grid">
+            <div class="lane">
+              <div class="lane-title"><span>Shared Core Layer</span><span class="badge badge-blue">Single Source</span></div>
+              <button class="node" data-node="config_module">
+                <div class="node-head"><span>9-Key Path &amp; Mode Resolver</span><span class="badge badge-blue">ENV_MODE</span></div>
+                <span class="node-sub">src/payment_recon/config.py</span>
+              </button>
+              <button class="node" data-node="spark_factory">
+                <div class="node-head"><span>SparkSession Factory</span><span class="badge badge-blue">Delta + S3A</span></div>
+                <span class="node-sub">src/payment_recon/spark_session.py</span>
+              </button>
+            </div>
+
+            <div class="lane">
+              <div class="lane-title"><span>ENV_MODE = local</span><span class="badge badge-emerald">Zero-Cost TDD</span></div>
+              <button class="node" data-node="local_minio">
+                <div class="node-head"><span>MinIO S3A Object Storage</span><span class="badge badge-emerald">s3a://</span></div>
+                <span class="node-sub">s3a://payment-recon/{bronze,silver,quarantine,checkpoints}</span>
+              </button>
+              <button class="node" data-node="local_spark">
+                <div class="node-head"><span>Tuned Local PySpark JVM</span><span class="badge badge-emerald">Pre-baked JARs</span></div>
+                <span class="node-sub">local[2] | 768m | shuffle=4 | spark.ui.enabled=false</span>
+              </button>
+            </div>
+
+            <div class="lane">
+              <div class="lane-title"><span>ENV_MODE = databricks</span><span class="badge badge-amber">Cloud Showcase</span></div>
+              <button class="node" data-node="uc_volumes">
+                <div class="node-head"><span>Unity Catalog Volumes</span><span class="badge badge-amber">/Volumes/...</span></div>
+                <span class="node-sub">/Volumes/workspace/payment_recon/{bronze,silver,...}</span>
+              </button>
+              <button class="node" data-node="uc_sql_dbt">
+                <div class="node-head"><span>Databricks SQL Warehouse &amp; dbt</span><span class="badge badge-amber">Managed UC</span></div>
+                <span class="node-sub">workspace.payment_recon.silver_* -&gt; Gold Marts</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div id="view-airflow" class="view" role="tabpanel" aria-labelledby="tab-airflow">
+          <div class="panel-header">
+            <h2>3. Airflow 3.4.1 &amp; Local Spark Resource Optimization</h2>
+            <span>Measured benchmark on 3.786 GiB Docker host (target_date=2026-12-16)</span>
+          </div>
+
+          <div class="kpi-grid">
+            <div class="kpi-card">
+              <span class="kpi-label">webhooks_silver Runtime</span>
+              <span class="kpi-value">72.99s</span>
+              <span class="kpi-delta">Before: 410.7s–872.3s (~6x–12x faster)</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">settlements_silver Runtime</span>
+              <span class="kpi-value">34.07s</span>
+              <span class="kpi-delta">Before: 797.1s–873.6s failed (~23x faster)</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">gen_and_ingestion Runtime</span>
+              <span class="kpi-value">1.95s</span>
+              <span class="kpi-delta">Before: 2.9s–9.5s</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Ivy Startup Latency</span>
+              <span class="kpi-value">0s</span>
+              <span class="kpi-delta">Before: 10.1s–13.9s per task</span>
+            </div>
+          </div>
+
+          <div class="lane-grid">
+            <div class="lane">
+              <div class="lane-title"><span>Airflow DAG Sequence</span><span class="badge badge-blue">5 Tasks</span></div>
+              <button class="node" data-node="dag_pool">
+                <div class="node-head"><span>1-Slot Pool Serialization</span><span class="badge badge-amber">spark_local=1</span></div>
+                <span class="node-sub">webhooks_silver &amp; settlements_silver never overlap JVM</span>
+              </button>
+              <button class="node" data-node="dag_partition">
+                <div class="node-head"><span>Daily Partition Scoping</span><span class="badge badge-emerald">ISO Validated</span></div>
+                <span class="node-sub">_partition_subpath via date.fromisoformat()</span>
+              </button>
+            </div>
+
+            <div class="lane">
+              <div class="lane-title"><span>Slim Compose &amp; Docker</span><span class="badge badge-emerald">4 Core Services</span></div>
+              <button class="node" data-node="slim_compose">
+                <div class="node-head"><span>Airflow 3.4.1 Slim Limits</span><span class="badge badge-emerald">mem_limit</span></div>
+                <span class="node-sub">PARSING_PROCESSES=1 under [dag_processor], triggerer --profile full</span>
+              </button>
+              <button class="node" data-node="dockerfile_ivy">
+                <div class="node-head"><span>Pre-baked JARs &amp; Java Certs</span><span class="badge badge-blue">34 JARs</span></div>
+                <span class="node-sub">/home/airflow/.ivy2.5.2/jars + cacerts + IPv4 Maven retry</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <aside class="inspector-panel" aria-label="Component inspector">
+        <div class="panel-header">
+          <h2>Component Details</h2>
+          <span>Selected node</span>
+        </div>
+        <div class="inspector-body" id="inspector-content"></div>
+      </aside>
+    </div>
+  </main>
+
+  <script>
+    const NODE_DETAILS = {
+      webhooks_gen: {
+        title: "Webhook JSON Generator",
+        badge: "Fast-Path Bronze",
+        badgeClass: "badge-blue",
+        desc: "Generates nested micro-batch payment webhook JSON events using lazy yield streaming (stream_webhooks) with configurable synthetic anomaly injection (malformed JSON, zero/negative amount, missing IDs, currency errors).",
+        meta: [
+          ["Source File", "src/data_gen/webhook_json_gen.py"],
+          ["Formats / Volume", "Nested JSON (10% default anomaly rate)"],
+          ["Partitioning", "year=YYYY/month=MM/day=DD"]
+        ]
+      },
+      settlements_gen: {
+        title: "Bank Settlement CSV Generator",
+        badge: "Slow-Path Bronze",
+        badgeClass: "badge-blue",
+        desc: "Generates daily partner bank settlement CSV statements (BCA, MANDIRI, CITI) with FX conversion, MDR fees, and controlled anomalies (corrupt rows, fee mismatches, ghost payments).",
+        meta: [
+          ["Source File", "src/data_gen/settlement_bank_csv_gen.py"],
+          ["Currencies", "IDR, USD, SGD, EUR -> IDR"],
+          ["Contract Key", "settlement_id & transaction_id"]
+        ]
+      },
+      storage_uploader: {
+        title: "Resilient Storage Uploader",
+        badge: "Bronze Ingestion",
+        badgeClass: "badge-amber",
+        desc: "Uploads generated Bronze payloads to MinIO S3A (local) or Databricks Unity Catalog Volumes (databricks) wrapped with exponential backoff + jitter (retry_with_backoff) and thread-safe rate limiting.",
+        meta: [
+          ["Source File", "src/ingestion/storage_uploader.py"],
+          ["Orchestrator", "src/spark_jobs/gen_and_ingestion_runner.py"],
+          ["Local Target", "s3a://payment-recon/bronze/{webhooks,settlements}/..."]
+        ]
+      },
+      silver_webhooks: {
+        title: "Silver Webhooks Stream & Merge",
+        badge: "PySpark 4.2 + Delta",
+        badgeClass: "badge-emerald",
+        desc: "Flattens nested JSON payloads, routes invalid records to quarantine, discards duplicate event_id rows, resolves state evolution via ROW_NUMBER() windowing, and runs idempotent Delta MERGE on transaction_id.",
+        meta: [
+          ["Source File", "src/spark_jobs/bronze_to_silver_webhooks.py"],
+          ["Dedup Key", "event_id -> latest timestamp per transaction_id"],
+          ["UC Table", "workspace.payment_recon.silver_webhooks"]
+        ]
+      },
+      silver_settlements: {
+        title: "Silver Settlements Stream & Merge",
+        badge: "PySpark 4.2 + Delta",
+        badgeClass: "badge-emerald",
+        desc: "Cleanses raw bank settlement CSVs, checks numeric/date invariants and applied_fx_rate bounds, isolates invalid records to DLQ, deduplicates, and upserts idempotently into Silver Delta.",
+        meta: [
+          ["Source File", "src/spark_jobs/bronze_to_silver_settlements.py"],
+          ["Checkpoint", "Scoped by year=YYYY/month=MM/day=DD in Airflow DAG"],
+          ["UC Table", "workspace.payment_recon.silver_settlements"]
+        ]
+      },
+      dlq_quarantine: {
+        title: "Dead-Letter Queue (DLQ) Tables",
+        badge: "Data Hygiene",
+        badgeClass: "badge-terracotta",
+        desc: "Separates malformed or contract-violating rows before Silver MERGE, tagging each record with concatenated rejection_reason codes and quarantined_at UTC timestamps.",
+        meta: [
+          ["Rejection Codes", "MALFORMED_JSON, MISSING_TRANSACTION_ID, ZERO_AMOUNT, INVALID_CURRENCY"],
+          ["Targets", "quarantine_webhooks & quarantine_settlements"],
+          ["Table Root", "Preserved at table root across daily runs"]
+        ]
+      },
+      dbt_staging_int: {
+        title: "dbt Staging & FX Intermediate Models",
+        badge: "dbt-databricks",
+        badgeClass: "badge-blue",
+        desc: "Standardizes Silver tables into stg_webhooks and stg_bank_settlements views with schema/accepted_values tests, then joins seeds/fx_rates.csv inside int_fx_converted to compute expected IDR amounts and contracted fees.",
+        meta: [
+          ["Staging Path", "dbt_recon/models/staging/"],
+          ["Intermediate Path", "dbt_recon/models/intermediate/int_fx_converted.sql"],
+          ["Reference Seed", "dbt_recon/seeds/fx_rates.csv"]
+        ]
+      },
+      dbt_snapshot: {
+        title: "SCD Type 2 Transaction Status Snapshot",
+        badge: "History Tracking",
+        badgeClass: "badge-amber",
+        desc: "Captures full historical status transitions from stg_webhooks using the timestamp strategy on event_timestamp (dbt_valid_from / dbt_valid_to).",
+        meta: [
+          ["Snapshot File", "dbt_recon/snapshots/snap_transaction_status.yml"],
+          ["Unique Key", "transaction_id"],
+          ["Strategy", "timestamp (updated_at: event_timestamp)"]
+        ]
+      },
+      dbt_marts: {
+        title: "Gold Reconciliation & Audit Marts",
+        badge: "Star Schema Facts",
+        badgeClass: "badge-terracotta",
+        desc: "Performs Full Outer Join between int_fx_converted and stg_bank_settlements, applies dynamic domestic (<=0.05% or Rp 100) and cross-border (<=1.0%) tolerances, and routes anomalies to fct_discrepancy_audit.",
+        meta: [
+          ["Models", "fct_reconciliation.sql & fct_discrepancy_audit.sql"],
+          ["Singular Tests", "assert_non_negative_variance.sql & assert_discrepancy_audit_completeness.sql"],
+          ["Statuses", "EXACT_MATCH, MATCHED_WITHIN_THRESHOLD, AMOUNT_MISMATCH, UNSETTLED_INTERNAL, MISSING_IN_INTERNAL, STATUS_MISMATCH"]
+        ]
+      },
+      config_module: {
+        title: "Centralized 9-Key Config Resolver",
+        badge: "Environment Parity",
+        badgeClass: "badge-blue",
+        desc: "Switches storage prefixes atomically between MinIO S3A (local) and Databricks Unity Catalog Volumes (databricks) while validating blank env vars and required credentials.",
+        meta: [
+          ["Source File", "src/payment_recon/config.py"],
+          ["Unit Tests", "tests/test_config.py"],
+          ["Resolved Keys", "Bronze, Silver, Quarantine, Checkpoints for Webhooks & Settlements + Env"]
+        ]
+      },
+      spark_factory: {
+        title: "SparkSession Factory",
+        badge: "Pre-Baked + Tuned",
+        badgeClass: "badge-blue",
+        desc: "Configures Delta Lake extensions and Hadoop S3A (org.apache.hadoop.fs.s3a.S3AFileSystem). When SPARK_PREBAKED_JARS_DIR is non-empty, loads *.jar via spark.jars to bypass Ivy resolution.",
+        meta: [
+          ["Source File", "src/payment_recon/spark_session.py"],
+          ["Helper", "_get_env_or_default() prevents blank env override bugs"],
+          ["Unit Tests", "tests/test_spark_session.py (8 tests)"]
+        ]
+      },
+      local_minio: {
+        title: "Local MinIO S3A Container",
+        badge: "Local Storage",
+        badgeClass: "badge-emerald",
+        desc: "Provides S3-compatible object storage on ports 9000 (API) and 9001 (Console) with restart: unless-stopped and host.docker.internal bridging for Airflow containers.",
+        meta: [
+          ["Compose File", "docker-compose.yml"],
+          ["Container Endpoint", "http://host.docker.internal:9000"],
+          ["Host Endpoint", "http://localhost:9000"]
+        ]
+      },
+      local_spark: {
+        title: "Tuned Local PySpark JVM",
+        badge: "Resource Capped",
+        badgeClass: "badge-emerald",
+        desc: "Bounds local Spark footprint for 3.786 GiB Docker hosts so JVM heap and shuffle tasks never trigger BlockManagerMasterEndpoint NPE thrashing.",
+        meta: [
+          ["Master & Memory", "local[2], spark.driver.memory=768m"],
+          ["Shuffle & UI", "spark.sql.shuffle.partitions=4, spark.ui.enabled=false"],
+          ["Networking", "spark.driver.host=127.0.0.1, s3a.connection.maximum=50"]
+        ]
+      },
+      uc_volumes: {
+        title: "Databricks Unity Catalog Volumes",
+        badge: "Cloud Storage",
+        badgeClass: "badge-amber",
+        desc: "Maps Bronze, Silver, Quarantine, and Checkpoint roots to governed Unity Catalog Volume paths without altering upstream PySpark transformation logic.",
+        meta: [
+          ["Default Base Path", "/Volumes/workspace/payment_recon"],
+          ["Bronze Upload", "Databricks WorkspaceClient Files API"],
+          ["Sync Task", "sync_silver_uc_tables (CREATE TABLE IF NOT EXISTS ... FROM delta Volumes)"]
+        ]
+      },
+      uc_sql_dbt: {
+        title: "Databricks SQL Warehouse & dbt Cloud Build",
+        badge: "Gold Warehouse",
+        badgeClass: "badge-amber",
+        desc: "Polls Databricks Statement Execution API until SUCCEEDED, then runs dbt build (--profiles-dir /home/airflow/.dbt) against Silver UC tables to materialize Gold marts and run data tests.",
+        meta: [
+          ["DAG Task", "sync_silver_uc_tables -> build_dbt_gold"],
+          ["Targets", "workspace.payment_recon.{silver_*, fct_reconciliation, fct_discrepancy_audit}"],
+          ["Profile Template", "dbt_recon/profiles.yml.example"]
+        ]
+      },
+      dag_pool: {
+        title: "Single-Slot Pool (spark_local)",
+        badge: "Anti-OOM Concurrency",
+        badgeClass: "badge-amber",
+        desc: "Preserves the logical parallel DAG fan-out while serializing webhooks_silver and settlements_silver at runtime through a 1-slot Airflow Pool provisioned in airflow-init.",
+        meta: [
+          ["DAG File", "airflow/dags/recon_pipelines.py"],
+          ["Pool CLI", "airflow pools set spark_local 1"],
+          ["Why", "Prevents 2 concurrent Spark JVMs from exhausting 3.786 GiB Docker RAM"]
+        ]
+      },
+      dag_partition: {
+        title: "Daily Hive Partition Scoping",
+        badge: "Reduced S3 LIST",
+        badgeClass: "badge-emerald",
+        desc: "Scopes bronze_path and checkpoint_path to year=YYYY/month=MM/day=DD via _partition_subpath(target_date) validated by date.fromisoformat(), avoiding full-history S3 listings.",
+        meta: [
+          ["Helper", "_partition_subpath(target_date: str) -> str"],
+          ["Table Roots Kept", "silver_path & quarantine_path stay at root for incremental MERGE"],
+          ["DAG Tests", "tests/test_dag_integrity.py (25 tests)"]
+        ]
+      },
+      slim_compose: {
+        title: "Airflow 3.4.1 Slim Compose",
+        badge: "Low Footprint",
+        badgeClass: "badge-emerald",
+        desc: "Moves unused airflow-triggerer behind profiles: ['full'], sets AIRFLOW__DAG_PROCESSOR__PARSING_PROCESSES=1 (verified with airflow config get-value), PARALLELISM=2, API__WORKERS=1, and enforces mem_limit on every service.",
+        meta: [
+          ["Compose File", "airflow/docker-compose.yaml"],
+          ["Memory Caps", "postgres 512m, apiserver 1024m, scheduler 1792m, dag-processor 512m, init/cli 1024m"],
+          ["Post-Benchmark RAM", "scheduler 371.5MiB, apiserver 385.9MiB, dag-processor 265MiB, postgres 80.3MiB"]
+        ]
+      },
+      dockerfile_ivy: {
+        title: "Pre-baked Ivy JARs & Java CA Certs",
+        badge: "0s Ivy Startup",
+        badgeClass: "badge-blue",
+        desc: "Fixes empty /etc/ssl/certs/java/cacerts on Debian 13 Hardened Image and WSL2 IPv4/DNS timeouts during build, pre-baking 34 Delta + Hadoop AWS JARs into /home/airflow/.ivy2.5.2/jars.",
+        meta: [
+          ["Dockerfile", "airflow/dockerfile"],
+          ["Env Var", "SPARK_PREBAKED_JARS_DIR=/home/airflow/.ivy2.5.2/jars"],
+          ["Savings", "Eliminates 10.1s–13.9s Ivy resolution per Spark task"]
+        ]
+      }
+    };
+
+    const tabs = [...document.querySelectorAll(".tab-btn")];
+    const views = document.querySelectorAll(".view");
+    const nodes = document.querySelectorAll(".node");
+    const inspector = document.getElementById("inspector-content");
+    const themeToggle = document.getElementById("theme-toggle");
+    const themeLabel = document.getElementById("theme-label");
+
+    function renderInspector(nodeKey) {
+      const data = NODE_DETAILS[nodeKey];
+      if (!data) return;
+      inspector.innerHTML = `
+        <div>
+          <span class="badge ${data.badgeClass}">${data.badge}</span>
+          <h3 class="inspector-title">${data.title}</h3>
+        </div>
+        <p class="inspector-desc">${data.desc}</p>
+        <ul class="meta-list">
+          ${data.meta.map(([k, v]) => `
+            <li class="meta-item">
+              <span class="meta-key">${k}</span>
+              <span class="meta-val">${v}</span>
+            </li>
+          `).join("")}
+        </ul>
+      `;
+    }
+
+    function activateTab(tab) {
+      const target = tab.dataset.view;
+      tabs.forEach((t) => t.setAttribute("aria-selected", String(t === tab)));
+      views.forEach((v) => v.classList.toggle("active", v.id === `view-${target}`));
+      const firstNode = document.querySelector(`#view-${target} .node`);
+      if (firstNode) {
+        nodes.forEach((n) => n.classList.remove("selected"));
+        firstNode.classList.add("selected");
+        renderInspector(firstNode.dataset.node);
+      }
+    }
+
+    tabs.forEach((tab, idx) => {
+      tab.addEventListener("click", () => activateTab(tab));
+      tab.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowRight") {
+          const next = tabs[(idx + 1) % tabs.length];
+          next.focus();
+          activateTab(next);
+        } else if (e.key === "ArrowLeft") {
+          const prev = tabs[(idx - 1 + tabs.length) % tabs.length];
+          prev.focus();
+          activateTab(prev);
+        }
+      });
+    });
+
+    nodes.forEach((node) => {
+      node.addEventListener("click", () => {
+        nodes.forEach((n) => n.classList.remove("selected"));
+        node.classList.add("selected");
+        renderInspector(node.dataset.node);
+      });
+    });
+
+    themeToggle.addEventListener("click", () => {
+      const html = document.documentElement;
+      const next = html.dataset.theme === "dark" ? "light" : "dark";
+      html.dataset.theme = next;
+      themeLabel.textContent = next === "dark" ? "Pastel Cream" : "Obsidian Black";
+    });
+
+    renderInspector("webhooks_gen");
+  </script>
+</body>
+</html>
