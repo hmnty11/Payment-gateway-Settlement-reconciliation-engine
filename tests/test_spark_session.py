@@ -71,14 +71,18 @@ def test_get_spark_session_local_uses_prebaked_jars_without_ivy(
 
     with (
         patch("payment_recon.spark_session.SparkSession") as mock_spark_cls,
-        patch("payment_recon.spark_session.configure_spark_with_delta_pip") as mock_delta_pip,
+        patch(
+            "payment_recon.spark_session.configure_spark_with_delta_pip"
+        ) as mock_delta_pip,
     ):
         mock_spark_cls.builder = mock_builder
         session = get_spark_session(env_mode="local")
 
     assert session is mock_session
     mock_delta_pip.assert_not_called()
-    config_calls = {call.args[0]: call.args[1] for call in mock_builder.config.call_args_list}
+    config_calls = {
+        call.args[0]: call.args[1] for call in mock_builder.config.call_args_list
+    }
     assert config_calls["spark.jars"] == f"{jar_a},{jar_b}"
 
 
@@ -122,7 +126,9 @@ def test_get_spark_session_local_tuning_config(monkeypatch: pytest.MonkeyPatch):
         get_spark_session(env_mode="local")
 
     mock_builder.master.assert_called_once_with("local[2]")
-    config_calls = {call.args[0]: call.args[1] for call in mock_builder.config.call_args_list}
+    config_calls = {
+        call.args[0]: call.args[1] for call in mock_builder.config.call_args_list
+    }
     assert config_calls["spark.driver.memory"] == "768m"
     assert config_calls["spark.sql.shuffle.partitions"] == "4"
     assert config_calls["spark.ui.enabled"] == "false"
@@ -156,6 +162,8 @@ def test_get_spark_session_local_defaults_when_env_unset_or_blank(
         get_spark_session(env_mode="local")
 
     mock_builder.master.assert_called_once_with("local[2]")
-    config_calls = {call.args[0]: call.args[1] for call in mock_builder.config.call_args_list}
+    config_calls = {
+        call.args[0]: call.args[1] for call in mock_builder.config.call_args_list
+    }
     assert config_calls["spark.driver.memory"] == "768m"
     assert config_calls["spark.sql.shuffle.partitions"] == "4"
